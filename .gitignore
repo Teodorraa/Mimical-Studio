@@ -9,3 +9,5 @@ node_modules/
 dist/
 server/data/models/asl_clip/
 server/data/models/asl_citizen_i3d/
+server/model_cache/mediapipe/face_landmarker.task
+server/model_cache/mediapipe/hand_landmarker.task
