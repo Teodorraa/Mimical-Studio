@@ -7,3 +7,5 @@ __pycache__/
 node_modules/
 .expo/
 dist/
+server/data/models/asl_clip/
+server/data/models/asl_citizen_i3d/

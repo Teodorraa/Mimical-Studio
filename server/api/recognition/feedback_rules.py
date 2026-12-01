@@ -8,7 +8,10 @@ def build_exercise_feedback(sign_name: str, comparison: dict) -> tuple[str, list
     sign = normalize_sign_name(sign_name)
     profile = TEMPLATE_PROFILES.get(sign, {"label": sign.replace("_", " ")})
     label = profile["label"]
-    metrics = comparison.get("metrics", {})
+    metrics = comparison.get("metrics", {}).copy()
+    for component in ("shape_score", "position_score", "motion_score"):
+        if component in comparison:
+            metrics[component] = comparison[component]
     score = comparison.get("score", 0.0)
     correct = comparison.get("correct", False)
 

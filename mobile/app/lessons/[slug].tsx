@@ -67,6 +67,7 @@ export default function LessonDetail() {
       const fetchLesson = async () => {
         try {
           setLoading(true);
+          setError(null);
           const [lesson, attempts] = await Promise.all([getLesson(slug), getMyAttempts()]);
           setLesson(lesson);
           const exs = buildMixedExerciseOrder(lesson.exercises || []);

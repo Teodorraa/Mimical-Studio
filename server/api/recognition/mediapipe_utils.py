@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import logging
 import os
+from contextlib import contextmanager
 import tempfile
 from types import SimpleNamespace
 from pathlib import Path
@@ -9,6 +11,8 @@ from urllib.request import urlretrieve
 import numpy as np
 from django.conf import settings
 from .foreground_utils import detect_with_optional_foreground_isolation
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_MEDIAPIPE_TASK_URL = (
     "https://storage.googleapis.com/mediapipe-models/holistic_landmarker/"
@@ -58,37 +62,37 @@ def get_holistic_task_path() -> Path:
     return task_path
 
 
-def extract_video_frames(video_source) -> list[np.ndarray]:
-    try:
-        import cv2
-    except ImportError as exc:
-        raise RuntimeError("OpenCV is required to process uploaded videos.") from exc
-
-    temp_path = None
-    source_path = None
+@contextmanager
+def open_video_capture(video_source):
+    import cv2
 
     if isinstance(video_source, (str, Path)):
-        source_path = str(video_source)
-    else:
-        suffix = os.path.splitext(getattr(video_source, "name", "upload.mp4"))[1] or ".mp4"
-        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as temp_file:
-            for chunk in video_source.chunks():
-                temp_file.write(chunk)
-            temp_path = temp_file.name
-        source_path = temp_path
+        capture = cv2.VideoCapture(str(video_source))
+        try:
+            yield capture
+        finally:
+            capture.release()
+        return
 
-    capture = cv2.VideoCapture(str(source_path))
-    frames: list[np.ndarray] = []
-    try:
+    suffix = Path(getattr(video_source, "name", "upload.mp4")).suffix or ".mp4"
+    with tempfile.NamedTemporaryFile(suffix=suffix) as temp_file:
+        for chunk in video_source.chunks():
+            temp_file.write(chunk)
+        temp_file.flush()
+        with open_video_capture(temp_file.name) as capture:
+            yield capture
+
+
+def extract_video_frames(video_source) -> list[np.ndarray]:
+    import cv2
+
+    frames = []
+    with open_video_capture(video_source) as capture:
         while True:
             success, frame = capture.read()
             if not success:
                 break
             frames.append(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
-    finally:
-        capture.release()
-        if temp_path and os.path.exists(temp_path):
-            os.unlink(temp_path)
 
     if not frames:
         raise RuntimeError("No frames could be extracted from the uploaded video.")
@@ -109,8 +113,11 @@ class HolisticSequenceExtractor:
 
         self.mp = mp
         self._mode = "tasks"
+        self._face_detector = None
+        self._face_model_path = None
         try:
             task_path = get_holistic_task_path()
+            self._face_model_path = task_path.with_name("face_landmarker.task")
             options = vision.HolisticLandmarkerOptions(
                 base_options=BaseOptions(
                     model_asset_path=str(task_path),
@@ -139,6 +146,8 @@ class HolisticSequenceExtractor:
     def close(self) -> None:
         if self.detector:
             self.detector.close()
+        if self._face_detector is not None:
+            self._face_detector.close()
 
     def extract_from_frames(self, frames: list[np.ndarray], target_frames: int = DEFAULT_TARGET_FRAME_COUNT) -> dict:
         detected_frames: list[dict] = []
@@ -176,11 +185,20 @@ class HolisticSequenceExtractor:
     def _detect_frame(self, frame: np.ndarray):
         if self._mode == "tasks":
             raw_results = detect_with_optional_foreground_isolation(self.mp, self.detector, frame)
+            left = _coerce_landmark_list(getattr(raw_results, "left_hand_landmarks", None))
+            right = _coerce_landmark_list(getattr(raw_results, "right_hand_landmarks", None))
+            face = _coerce_landmark_list(getattr(raw_results, "face_landmarks", None))
+            if not face and (left or right) and self._face_model_path and self._face_model_path.is_file():
+                try:
+                    face = self._detect_face(frame)
+                except (OSError, RuntimeError, ValueError):
+                    logger.warning("Standalone face tracking unavailable", exc_info=True)
+                    self._face_model_path = None
             return SimpleNamespace(
-                left_hand_landmarks=_coerce_landmark_list(getattr(raw_results, "left_hand_landmarks", None)),
-                right_hand_landmarks=_coerce_landmark_list(getattr(raw_results, "right_hand_landmarks", None)),
+                left_hand_landmarks=left,
+                right_hand_landmarks=right,
                 pose_landmarks=_coerce_landmark_list(getattr(raw_results, "pose_landmarks", None)),
-                face_landmarks=_coerce_landmark_list(getattr(raw_results, "face_landmarks", None)),
+                face_landmarks=face,
             )
 
         raw_results = self.detector.process(frame)
@@ -191,6 +209,20 @@ class HolisticSequenceExtractor:
             face_landmarks=_coerce_landmark_list(getattr(raw_results, "face_landmarks", None)),
         )
 
+    def _detect_face(self, frame):
+        from mediapipe.tasks.python import BaseOptions, vision
+
+        if self._face_detector is None:
+            self._face_detector = vision.FaceLandmarker.create_from_options(
+                vision.FaceLandmarkerOptions(
+                    base_options=BaseOptions(model_asset_path=str(self._face_model_path)),
+                    num_faces=1,
+                )
+            )
+        image = self.mp.Image(image_format=self.mp.ImageFormat.SRGB, data=np.ascontiguousarray(frame))
+        faces = self._face_detector.detect(image).face_landmarks
+        return faces[0] if faces else []
+
     def _build_frame_record(self, results, current_side: str | None) -> dict | None:
         hands = _choose_hands(results, current_side)
         if hands is None:
@@ -200,6 +232,7 @@ class HolisticSequenceExtractor:
         largest_palm_size = primary_payload["palm_size"]
         frame_record = {
             "handedness": hands["primary_side"],
+            "face_tracked": len(results.face_landmarks or []) > FACE_LANDMARK_INDICES["chin"],
             "hand_landmarks": primary_payload["hand_landmarks"],
             "hand_center": primary_payload["hand_center"],
             "openness": primary_payload["openness"],
@@ -502,9 +535,11 @@ def _resample_frame_records(frames: list[dict], target_frames: int) -> list[dict
         resampled_secondary_openness = _resample_numeric_array(secondary_openness, target_frames)
         resampled_secondary_palm_sizes = _resample_numeric_array(secondary_palm_sizes, target_frames)
 
+    nearest_indices = np.rint(np.linspace(0, len(frames) - 1, target_frames)).astype(int)
     return [
         {
             "handedness": handedness,
+            "face_tracked": frames[nearest_indices[index]].get("face_tracked"),
             "hand_landmarks": resampled_hand_landmarks[index].tolist(),
             "hand_center": resampled_hand_centers[index].tolist(),
             "openness": float(resampled_openness[index]),

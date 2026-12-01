@@ -21,6 +21,8 @@ class AlphabetCNNPrediction:
 
 
 class AlphabetCNNPredictor:
+    summary = "cnn"
+
     def __init__(self, model_dir: Path, min_confidence: float = 0.35):
         self.model_dir = model_dir
         self.min_confidence = min_confidence
@@ -42,7 +44,7 @@ class AlphabetCNNPredictor:
         inputs = self._processor(images=crop, return_tensors="pt")
 
         with self._torch.no_grad():
-            logits = self._model(**inputs).logits
+            logits = self._image_logits(inputs, landmarks, image.size)
             probabilities = self._torch.softmax(logits, dim=1)[0].cpu().numpy()
 
         ranked_indices = list(np.argsort(probabilities)[::-1][:top_k])
@@ -58,17 +60,30 @@ class AlphabetCNNPredictor:
         confidence = float(best["confidence"])
         predicted_letter = str(best["letter"]) if confidence >= self.min_confidence * 100.0 else None
 
+        if predicted_letter in {"j", "z"}:
+            predicted_letter = None
+
         return AlphabetCNNPrediction(
             predicted_letter=predicted_letter,
             confidence=round(confidence if predicted_letter else 0.0, 1),
             top_predictions=top_predictions,
             analysis={
-                "summary": "cnn",
-                "classifier": self._model.config.model_type,
+                "summary": self.summary,
+                "classifier": self.classifier_name,
                 "crop_box": crop_box,
                 "min_confidence": round(self.min_confidence * 100.0, 1),
             },
         )
+
+    @property
+    def classifier_name(self):
+        return self._model.config.model_type
+
+    def _image_logits(self, inputs, landmarks, size):
+        return self._logits(inputs)
+
+    def _logits(self, inputs):
+        return self._model(**inputs).logits
 
     def _ensure_loaded(self) -> None:
         if self._model is not None and self._processor is not None and self._torch is not None:

@@ -213,6 +213,39 @@ class AlphabetPredictViewTests(APITestCase):
         self.assertEqual(response.data["accuracy_score"], 0.0)
         self.assertTrue(any("pinky" in item.lower() for item in response.data["feedback_items"]))
 
+    @patch("recognition.views.reference_prediction", return_value=None)
+    @patch("recognition.views.get_alphabet_clip_predictor")
+    @patch("recognition.views.get_alphabet_cnn_predictor")
+    def test_default_and_legacy_settings_avoid_collapsed_cnn(self, cnn, clip, reference):
+        from .views import AlphabetPredictView
+        landmarks = build_four_finger_landmarks(pinky_up=True, spread=0.00)
+        clip.return_value.predict.return_value = SimpleNamespace(
+            predicted_letter="b", confidence=90, top_predictions=[], analysis={"summary": "clip"}
+        )
+        for setting in (None, "auto", "cnn"):
+            with self.subTest(setting=setting), patch.dict(os.environ):
+                os.environ.pop("ASL_ALPHABET_CNN_MODEL_DIR", None)
+                if setting is None:
+                    os.environ.pop("ASL_ALPHABET_CLASSIFIER", None)
+                else:
+                    os.environ["ASL_ALPHABET_CLASSIFIER"] = setting
+                result = AlphabetPredictView()._predict_alphabet(Image.new("RGB", (100, 100)), landmarks)
+                self.assertEqual(result["predicted_letter"], "b")
+        cnn.assert_not_called()
+
+    @patch("recognition.views.detect_hand_landmarks")
+    def test_motion_letters_require_video(self, detect):
+        detect.return_value = build_four_finger_landmarks(pinky_up=True, spread=0.00)
+        for letter in ("j", "z"):
+            response = self.client.post(
+                "/api/recognition/alphabet/predict/",
+                {"image": build_test_image(), "expected_letter": letter},
+                format="multipart",
+            )
+            self.assertEqual(response.status_code, 422)
+            self.assertIn("movement", response.data["detail"])
+
+    @patch.dict(os.environ, {"ASL_ALPHABET_CLASSIFIER": "cnn", "ASL_ALPHABET_CNN_MODEL_DIR": "/custom/model"})
     @patch("recognition.views.detect_hand_landmarks")
     @patch("recognition.views.get_alphabet_cnn_predictor")
     def test_uses_cnn_predictor_when_available(self, mock_predictor_factory, mock_detect_hand_landmarks):
@@ -660,3 +693,117 @@ class TemplateComparisonTests(APITestCase):
         _, feedback_items = build_exercise_feedback("tired", comparison)
 
         self.assertTrue(any("eyes" in item.lower() for item in feedback_items))
+
+
+class CurriculumRecognitionTests(APITestCase):
+    def test_every_letter_has_a_practice_exercise_and_recognizer(self):
+        from string import ascii_lowercase
+        from lessons.management.commands.seed import build_alphabet_lesson
+        from .alphabet_references import _references
+        from .compare import load_template
+
+        practices = [ex["expected_sign"] for ex in build_alphabet_lesson()["exercises"]
+                     if ex["exercise_type"] == "gesture_practice"]
+        self.assertCountEqual(practices, ascii_lowercase)
+        labels, _ = _references()
+        self.assertEqual(set(labels), set(ascii_lowercase) - set("jz"))
+        for letter in "jz":
+            self.assertTrue(load_template(letter)["frames"])
+
+    def test_video_gallery_identifies_the_sign_independently_of_the_prompt(self):
+        from .compare import load_template, rank_recorded_templates
+        from .signasl_sources import SIGNASL_VIDREFS
+
+        for label in SIGNASL_VIDREFS:
+            with self.subTest(label=label):
+                result = rank_recorded_templates(load_template(label))
+                self.assertEqual(result[0]["sign"], label)
+        self.assertEqual(rank_recorded_templates({"frames": [], "usable_frame_count": 0}), [])
+
+    def test_motion_letters_require_a_moving_fingertip(self):
+        from .compare import load_template, _rank_motion_letters
+        for letter in "jz":
+            seq = load_template(letter)
+            self.assertEqual(_rank_motion_letters(seq)[0]["sign"], letter)
+            still = {**seq, "frames": [seq["frames"][10]] * 30}
+            self.assertEqual(_rank_motion_letters(still), [])
+
+    def test_word_can_match_another_signers_form(self):
+        import json
+        from tempfile import TemporaryDirectory
+        from .compare import compare_video_to_template, load_template
+
+        observed = load_template("sorry")
+        primary = {**load_template("hello"), "exercise": "sorry"}
+        self.assertFalse(compare_sequence_to_template(observed, primary)["correct"])
+        with TemporaryDirectory() as root:
+            bank = Path(root) / "data/models/asl_citizen_i3d/word_examples.npz"
+            bank.parent.mkdir(parents=True)
+            np.savez(bank, labels=["sorry"], form_0=np.frombuffer(json.dumps(observed).encode(), np.uint8))
+            with (
+                self.settings(BASE_DIR=Path(root) / "api"),
+                patch.dict(os.environ, {"ASL_USE_WORD_EXAMPLES": "1"}),
+                patch("recognition.compare.extract_landmark_sequence_from_video", return_value=observed),
+                patch("recognition.compare.load_template", return_value=primary),
+                patch("recognition.compare.rank_recorded_templates", return_value=[{"sign": "sorry", "score": 95}]),
+            ):
+                result = compare_video_to_template(BytesIO(), "sorry")
+            self.assertTrue(result["correct"])
+            self.assertEqual(result["template_source"], "local_word_examples")
+
+    def test_word_model_abstention_keeps_weak_gallery_guess_out_of_results(self):
+        from io import BytesIO
+        from .compare import compare_video_to_template, load_template
+        seq = load_template("hello")
+        with (
+            patch.dict(os.environ, {"ASL_USE_WORD_EXAMPLES": "1"}),
+            patch("recognition.compare.extract_landmark_sequence_from_video", return_value=seq),
+            patch("recognition.compare.rank_recorded_templates", return_value=[{"sign": "red", "score": 61}]),
+            patch("recognition.asl_citizen.inference.rank_word_examples", return_value=[]),
+        ):
+            result = compare_video_to_template(BytesIO(), "hello")
+        self.assertIsNone(result["detected_sign"])
+        self.assertEqual(result["candidates"], [])
+        self.assertFalse(result["correct"])
+
+    def test_word_pose_uses_the_signers_handshape_and_path(self):
+        from .asl_citizen.word_pose import pose_descriptor
+        from .compare import load_template
+        hello = load_template("hello")
+        descriptor = pose_descriptor(hello)
+        self.assertTrue(np.isfinite(descriptor).all())
+        self.assertFalse(np.allclose(descriptor, pose_descriptor(load_template("sorry"))))
+        self.assertIsNone(pose_descriptor({"frames": [], "usable_frame_count": 0}))
+
+    def test_parent_sign_fallback_checks_thumb_location_independently_of_prompt(self):
+        from .compare import load_template
+        from lessons.sign_verifier import verify_sign
+
+        for actual, expected in (
+            ("mother", "mother"), ("father", "father"), ("father", "mother"),
+            ("mother", "father"), ("water", "mother"), ("thank_you", "mother"),
+            ("red", "mother"),
+        ):
+            with (
+                self.subTest(actual=actual, expected=expected),
+                patch.dict(os.environ, {"ASL_USE_WORD_EXAMPLES": "1"}),
+                patch("recognition.compare.extract_landmark_sequence_from_video",
+                      return_value=load_template(actual)),
+                patch("recognition.compare.rank_recorded_templates", return_value=[]),
+                patch("recognition.asl_citizen.inference.rank_word_examples",
+                      return_value=[{"sign": "mother", "score": 58}] if actual == "red" else []),
+            ):
+                result = verify_sign(BytesIO(), expected)
+                detected = actual if actual in {"mother", "father"} else None
+                self.assertEqual(result["detected_sign"], detected)
+                self.assertEqual(result["correct"], actual == expected)
+
+    def test_face_hand_descriptor_uses_only_tracked_face_anchors(self):
+        from .asl_citizen.word_pose import face_hand_descriptor
+        from .compare import load_template
+
+        sequence = load_template("mother")
+        self.assertIsNotNone(face_hand_descriptor(sequence))
+        estimated = {**sequence, "frames": [{**frame, "face_tracked": False}
+                                            for frame in sequence["frames"]]}
+        self.assertIsNone(face_hand_descriptor(estimated))

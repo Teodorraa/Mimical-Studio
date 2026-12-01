@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from recognition.compare import compare_video_to_template, has_template_support
 from recognition.feedback_rules import build_exercise_feedback
+from recognition.compare import compare_video_to_template, has_template_support
 from recognition.mediapipe_utils import extract_video_frames, normalize_sign_name
 
 
@@ -20,28 +20,55 @@ def verify_sign(
                 normalized_expected,
                 passing_score=passing_score,
             )
-            coach_summary, feedback_items = build_exercise_feedback(normalized_expected, comparison)
+            detected = comparison["detected_sign"]
+            ranked = comparison["candidates"]
+            recognized = detected == normalized_expected and bool(detected)
+            credit = 100.0 if recognized else 0.0
+            if recognized:
+                summary = f"Recognized {detected.replace('_', ' ').upper()}."
+            elif detected:
+                summary = f"The closest match was {detected.replace('_', ' ').upper()}. Try the requested sign again."
+            elif not comparison["tracking_data"].get("frames_with_landmarks"):
+                summary = "I couldn't track your hands. Keep them in view throughout the recording and try again."
+            else:
+                summary = "I tracked your hands but couldn't match the movement to a sign. Please try again."
+
+            tracking = comparison["tracking_data"]
+            tracked = tracking.get("frames_with_landmarks", 0)
+            total = tracking.get("frames_received", 0)
+            tips = []
+            if total and (tracked < 8 or tracked < total / 2):
+                tips = ["Keep your signing hands and shoulders in view for the entire sign."]
+            elif comparison["metrics"].get("usable_frames", 0) >= 8:
+                if normalized_expected in {"j", "z"}:
+                    if not recognized:
+                        finger = "little" if normalized_expected == "j" else "index"
+                        tips = [f"Trace the letter with your {finger} finger in one continuous movement."]
+                elif not recognized or not comparison["correct"]:
+                    _, tips = build_exercise_feedback(normalized_expected, comparison)
+                    tips = tips[:2]
 
             return {
                 "exercise": comparison["exercise"],
-                "is_correct": comparison["correct"],
-                "correct": comparison["correct"],
-                "score": comparison["score"],
-                "confidence": comparison["score"],
-                "detected_sign": normalized_expected,
-                "accuracy_score": comparison["score"],
-                "handshape_score": comparison["shape_score"],
-                "speed_score": comparison["motion_score"],
-                "position_score": comparison["position_score"],
-                "coach_summary": coach_summary,
-                "feedback_items": feedback_items,
+                "is_correct": recognized,
+                "correct": recognized,
+                "score": credit,
+                "confidence": ranked[0]["score"] if detected else 0.0,
+                "detected_sign": detected,
+                "accuracy_score": credit,
+                "handshape_score": None,
+                "speed_score": None,
+                "position_score": None,
+                "coach_summary": summary,
+                "feedback_items": tips,
                 "tracking_data": comparison["tracking_data"],
                 "metrics": comparison["metrics"],
                 "template_path": comparison.get("template_path"),
                 "template_source": comparison.get("template_source"),
                 "template_signasl_vidref": comparison.get("template_signasl_vidref"),
                 "template_reference_video_url": comparison.get("template_reference_video_url"),
-                "candidates": [],
+                "recognition_method": comparison["recognition_method"],
+                "candidates": ranked[:1] if detected else [],
             }
         except Exception as exc:
             raise RuntimeError(
@@ -64,14 +91,16 @@ def _verify_with_classifier(video_file, expected_sign: str, lesson_id: int | Non
     )
 
     detected_sign = normalize_label(prediction.predicted_sign)
-    is_correct = detected_sign == expected_sign
     no_landmarks = prediction.tracking_data.get("frames_with_landmarks", 1) == 0
-    confidence = round(prediction.confidence * 100, 2)
+    is_correct = detected_sign == expected_sign and not no_landmarks
+    confidence = 0.0 if no_landmarks else round(prediction.confidence * 100, 2)
     accuracy_score = confidence if is_correct else round(max(confidence * 0.6, 5.0), 2)
     handshape_score = round(max(confidence * 0.92, 5.0), 2)
     speed_score = 100.0
 
     if no_landmarks:
+        detected_sign = None
+        accuracy_score = handshape_score = speed_score = 0.0
         coach_summary = (
             "Your hands and body were not detected in the video. "
             "Make sure your hands and upper body are clearly visible, well-lit, and centered in the frame."
@@ -116,6 +145,6 @@ def _verify_with_classifier(video_file, expected_sign: str, lesson_id: int | Non
                 "model_label": candidate.model_label,
                 "class_index": candidate.class_index,
             }
-            for candidate in prediction.candidates
+            for candidate in prediction.candidates if not no_landmarks
         ],
     }

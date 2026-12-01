@@ -1,5 +1,6 @@
 from decimal import Decimal
 import logging
+import os
 from django.db.models import Count
 from django.utils import timezone
 from rest_framework import generics, permissions, status, filters
@@ -13,6 +14,7 @@ from .serializers import (
     UserLessonProgressSerializer,
 )
 from .sign_verifier import verify_sign
+from recognition.mediapipe_utils import normalize_sign_name
 
 XP_PER_LESSON = 20
 
@@ -93,6 +95,10 @@ class AttemptUpdateView(generics.UpdateAPIView):
         subscores = [s for s in [attempt.accuracy_score, attempt.handshape_score, attempt.speed_score] if s is not None]
         if subscores:
             attempt.score = sum(subscores) / len(subscores)
+            if (attempt.exercise.exercise_type == Exercise.ExerciseType.GESTURE_PRACTICE
+                    and "detected_sign" in serializer.validated_data
+                    and normalize_sign_name(attempt.detected_sign) != normalize_sign_name(attempt.exercise.expected_sign)):
+                attempt.score = Decimal(0)
             attempt.save(update_fields=['score'])
 
         exercise = attempt.exercise
@@ -198,4 +204,12 @@ class VerifySignView(APIView):
         except Exception as exc:
             logging.getLogger(__name__).exception("Sign verification failed for attempt %s", attempt.id)
             return Response({"detail": f"Recognition failed: {exc}"}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        if os.getenv("ASL_CITIZEN_SECOND_OPINION") == "1":
+            try:
+                from recognition.asl_citizen.inference import predict_video
+                video.seek(0)
+                result["asl_citizen_candidates"] = predict_video(video)
+            except Exception:
+                logging.getLogger(__name__).exception("ASL Citizen second opinion unavailable")
+                result["asl_citizen_candidates"] = []
         return Response(result, status=status.HTTP_200_OK)

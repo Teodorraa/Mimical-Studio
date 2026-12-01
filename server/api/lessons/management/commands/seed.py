@@ -227,10 +227,23 @@ def build_alphabet_lesson():
         })
         order += 1
 
+    # Append new exercises so existing attempts keep their exercise IDs and labels.
+    for letter, instructions in ALPHABET_SIGNS:
+        if letter in ALPHABET_PRACTICE_LETTERS:
+            continue
+        exercises.append({
+            "title": f"Letter {letter} Practice",
+            "prompt": f"Sign the letter {letter}",
+            "instructions": instructions,
+            "expected_sign": letter.lower(),
+            "order": len(exercises) + 1,
+            "exercise_type": "gesture_practice",
+        })
+
     return {
         "id": 0,
         "title": "Alphabet",
-        "description": "Practice ASL fingerspelling with a selection of letters.",
+        "description": "Practice ASL fingerspelling from A through Z.",
         "difficulty": "beginner",
         "estimated_duration_minutes": 10,
         "exercises": exercises,

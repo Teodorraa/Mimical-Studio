@@ -91,3 +91,109 @@ class VerifySignApiTests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(response.data["detail"], "No video provided.")
+
+    @patch.dict("os.environ", {"ASL_CITIZEN_SECOND_OPINION": "1"})
+    @patch("recognition.asl_citizen.inference.predict_video")
+    @patch("lessons.views.verify_sign")
+    def test_video_second_opinion_preserves_grade_and_rewinds_upload(self, verify, predict):
+        def grade(video, *args, **kwargs):
+            video.read()
+            return {"correct": True, "score": 91.0}
+
+        def second_opinion(video):
+            self.assertEqual(video.read(), b"clip")
+            return [{"gloss": "WHY", "confidence": 34.0}]
+
+        verify.side_effect = grade
+        predict.side_effect = second_opinion
+        response = self.client.post(
+            f"/api/attempts/{self.attempt.id}/verify/",
+            {"video": SimpleUploadedFile("sign.mp4", b"clip", content_type="video/mp4")},
+            format="multipart",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data["correct"])
+        self.assertEqual(response.data["score"], 91.0)
+        self.assertEqual(response.data["asl_citizen_candidates"][0]["gloss"], "WHY")
+
+    @patch("recognition.services.get_recognition_service")
+    @patch("lessons.sign_verifier.extract_video_frames")
+    def test_classifier_cannot_award_credit_without_tracking(self, extract, service):
+        from types import SimpleNamespace
+        from .sign_verifier import _verify_with_classifier
+
+        extract.return_value = [object()]
+        service.return_value.predict_frames.return_value = SimpleNamespace(
+            predicted_sign="hello", confidence=0.99, candidates=[],
+            tracking_data={"frames_with_landmarks": 0},
+        )
+        result = _verify_with_classifier(object(), "hello")
+        self.assertFalse(result["correct"])
+        self.assertIsNone(result["detected_sign"])
+        for key in ("score", "confidence", "handshape_score", "speed_score"):
+            self.assertEqual(result[key], 0.0)
+
+
+    @patch("lessons.sign_verifier.compare_video_to_template")
+    def test_recognized_video_passes_and_saves_without_form_grade(self, compare):
+        sign = self.attempt.exercise.expected_sign
+        compare.return_value = {
+            "exercise": sign, "detected_sign": sign, "correct": False, "score": 46,
+            "candidates": [{"sign": sign, "score": 62}], "recognition_method": "i3d_word_examples",
+            "tracking_data": {"frames_with_landmarks": 18, "frames_received": 20},
+            "metrics": {"usable_frames": 18, "start_anchor_distance": 0.6, "hand_openness": 2.0},
+        }
+        response = self.client.post(
+            f"/api/attempts/{self.attempt.id}/verify/",
+            {"video": SimpleUploadedFile("sign.mp4", b"clip", content_type="video/mp4")},
+            format="multipart",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data["is_correct"])
+        self.assertTrue(any("forehead" in tip for tip in response.data["feedback_items"]))
+        fields = ("accuracy_score", "handshape_score", "speed_score", "detected_sign", "feedback_items")
+        payload = {field: response.data[field] for field in fields}
+        saved = self.client.patch(f"/api/attempts/{self.attempt.id}/",
+                                  {"status": "completed", **payload}, format="json")
+        self.assertEqual(saved.status_code, 200)
+        self.attempt.refresh_from_db()
+        self.assertEqual(self.attempt.score, 100)
+        self.assertIsNone(self.attempt.handshape_score)
+        self.assertEqual(self.attempt.feedback_items, payload["feedback_items"])
+
+    @patch("lessons.sign_verifier.compare_video_to_template")
+    def test_landmark_match_survives_form_grade_and_close_runner_up(self, compare):
+        from .sign_verifier import verify_sign
+        compare.return_value = {
+            "exercise": "hello", "detected_sign": "hello", "correct": False,
+            "candidates": [{"sign": "hello", "score": 78}, {"sign": "sorry", "score": 77}],
+            "recognition_method": "landmark_sequence",
+            "tracking_data": {"frames_with_landmarks": 16}, "metrics": {},
+        }
+        for prompt, accepted in [("hello", True), ("sorry", False)]:
+            result = verify_sign(object(), prompt)
+            self.assertEqual(result["detected_sign"], "hello")
+            self.assertEqual(result["is_correct"], accepted)
+
+    @patch("recognition.compare.extract_landmark_sequence_from_video")
+    def test_untracked_recording_has_no_prediction_or_credit(self, extract):
+        from .sign_verifier import verify_sign
+        extract.return_value = {"frames": [], "usable_frame_count": 0, "frame_count_original": 20}
+        result = verify_sign(object(), "hello")
+        self.assertIsNone(result["detected_sign"])
+        self.assertFalse(result["is_correct"])
+        self.assertEqual(result["score"], 0)
+        self.assertIn("track your hands", result["coach_summary"])
+
+    def test_wrong_detected_sign_cannot_earn_completion_credit(self):
+        response = self.client.patch(
+            f"/api/attempts/{self.attempt.id}/",
+            {"status": "completed", "detected_sign": "sorry", "accuracy_score": 85,
+             "handshape_score": 90, "speed_score": 95},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.attempt.refresh_from_db()
+        self.user.refresh_from_db()
+        self.assertEqual(self.attempt.score, 0)
+        self.assertEqual(self.user.xp, 0)

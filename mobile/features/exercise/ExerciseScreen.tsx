@@ -89,6 +89,7 @@ export default function Exercise() {
   const webSegmentationFrameRef = useRef<number | null>(null);
   const webSegmentationBusyRef = useRef(false);
   const webBlurFrameSeenRef = useRef(false);
+  const [previewRatio, setPreviewRatio] = useState(4 / 3);
   const [isWebBlurPreviewReady, setIsWebBlurPreviewReady] = useState(false);
   const [webBlurRestartKey, setWebBlurRestartKey] = useState(0);
 
@@ -104,12 +105,20 @@ export default function Exercise() {
     }
   }, []);
 
+  const updatePreviewRatio = useCallback(() => {
+    const video = webVideoRef.current as HTMLVideoElement | null;
+    if (video?.videoWidth && video.videoHeight) {
+      setPreviewRatio(Math.max(1, video.videoWidth / video.videoHeight));
+    }
+  }, []);
+
   const handleWebCameraPlayable = useCallback(() => {
+    updatePreviewRatio();
     setIsWebCameraReady(true);
     setIsWebBlurPreviewReady(false);
     webBlurFrameSeenRef.current = false;
     setWebBlurRestartKey((value) => value + 1);
-  }, []);
+  }, [updatePreviewRatio]);
 
   const waitForWebVideoReady = useCallback((video: HTMLVideoElement) => {
     if (video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
@@ -634,7 +643,7 @@ export default function Exercise() {
   }
 
   const isQuiz = attempt.exercise?.exercise_type === 'quiz';
-  const isAlphabetExercise = !isQuiz && (attempt.exercise?.expected_sign ?? '').length === 1;
+  const isAlphabetExercise = !isQuiz && /^[a-ik-y]$/i.test(attempt.exercise?.expected_sign ?? '');
 
   // Already completed
   if (attempt.status !== 'in_progress') {
@@ -743,7 +752,7 @@ export default function Exercise() {
           <ExerciseCard attempt={attempt} />
 
           {phase !== 'results' && (
-            <View style={[styles.cameraWrapper, Platform.OS === 'web' && styles.cameraWrapperWeb]}>
+            <View style={[styles.cameraWrapper, Platform.OS === 'web' && [styles.cameraWrapperWeb, { aspectRatio: previewRatio }]]}>
               {Platform.OS === 'web' ? (
                 <>
                   {/* Hidden raw stream used for recording/capture; canvas shows the processed preview. */}
@@ -753,6 +762,7 @@ export default function Exercise() {
                     autoPlay
                     muted
                     playsInline
+                    onResize={updatePreviewRatio}
                     onLoadedMetadata={handleWebCameraPlayable}
                     onLoadedData={handleWebCameraPlayable}
                     onCanPlay={handleWebCameraPlayable}
@@ -760,17 +770,17 @@ export default function Exercise() {
                     style={
                       isWebBlurPreviewReady
                         ? { position: 'absolute', width: 1, height: 1, opacity: 0, pointerEvents: 'none' }
-                        : { width: '100%', height: '100%', objectFit: 'cover', transform: 'scaleX(-1)' }
+                        : { width: '100%', height: '100%', objectFit: 'contain', transform: 'scaleX(-1)' }
                     }
                   />
                   {/* @ts-ignore */}
                   <canvas
                     ref={webCanvasRef}
-                    style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}
+                    style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain' }}
                   />
                 </>
               ) : (
-                <CameraView ref={cameraRef} style={styles.camera} facing="front" />
+                <CameraView ref={cameraRef} style={styles.camera} ratio="4:3" facing="front" />
               )}
               {phase === 'uploading' && (
                 <View style={styles.uploadingOverlay}>
@@ -816,7 +826,7 @@ export default function Exercise() {
               <View style={styles.predictionCard}>
                 <Text style={styles.predictionEyebrow}>Model Prediction</Text>
                 <Text style={styles.predictionSign}>{alphabetPrediction.predicted_letter.toUpperCase()}</Text>
-                <Text style={styles.predictionConfidence}>Confidence {formatPercent(alphabetPrediction.confidence)}</Text>
+                <Text style={styles.predictionConfidence}>{alphabetPrediction.analysis?.summary === 'reference_handshape' ? 'Reference similarity' : 'Confidence'} {formatPercent(alphabetPrediction.confidence)}</Text>
                 {alphabetPrediction.coach_summary ? (
                   <Text style={styles.predictionSummary}>{alphabetPrediction.coach_summary}</Text>
                 ) : null}
@@ -869,7 +879,7 @@ export default function Exercise() {
 
         {/* Camera + controls */}
         {phase !== 'results' && (
-          <View style={[styles.cameraWrapper, Platform.OS === 'web' && styles.cameraWrapperWeb]}>
+          <View style={[styles.cameraWrapper, Platform.OS === 'web' && [styles.cameraWrapperWeb, { aspectRatio: previewRatio }]]}>
             {Platform.OS === 'web' ? (
               <>
                 {/* @ts-ignore */}
@@ -878,6 +888,7 @@ export default function Exercise() {
                   autoPlay
                   muted
                   playsInline
+                  onResize={updatePreviewRatio}
                   onLoadedMetadata={handleWebCameraPlayable}
                   onLoadedData={handleWebCameraPlayable}
                   onCanPlay={handleWebCameraPlayable}
@@ -885,17 +896,17 @@ export default function Exercise() {
                   style={
                     isWebBlurPreviewReady
                       ? { position: 'absolute', width: 1, height: 1, opacity: 0, pointerEvents: 'none' }
-                      : { width: '100%', height: '100%', objectFit: 'cover', transform: 'scaleX(-1)' }
+                      : { width: '100%', height: '100%', objectFit: 'contain', transform: 'scaleX(-1)' }
                   }
                 />
                 {/* @ts-ignore */}
                 <canvas
                   ref={webCanvasRef}
-                  style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}
+                  style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain' }}
                 />
               </>
             ) : (
-              <CameraView ref={cameraRef} style={styles.camera} facing="front" mode="video" />
+              <CameraView ref={cameraRef} style={styles.camera} ratio="4:3" facing="front" mode="video" />
             )}
 
             {/* Recording indicator */}
@@ -943,7 +954,7 @@ export default function Exercise() {
               <Text style={styles.resultIcon}>{result.is_correct ? '✓' : '✗'}</Text>
               <View>
                 <Text style={styles.resultTitle}>
-                  {result.is_correct ? 'Correct!' : 'Not quite'}
+                  {result.is_correct ? 'Sign recognized!' : result.detected_sign ? 'Different sign detected' : 'Try another recording'}
                 </Text>
                 {result.detected_sign ? (
                   <Text style={styles.resultSub}>
@@ -955,16 +966,6 @@ export default function Exercise() {
             </View>
 
             <PredictionCard result={result} />
-
-            <ScoresCard attempt={{
-              accuracy_score: result.accuracy_score,
-              speed_score: result.speed_score,
-              handshape_score: result.handshape_score,
-              score:
-                ((toNumericValue(result.accuracy_score) ?? 0) +
-                  (toNumericValue(result.speed_score) ?? 0) +
-                  (toNumericValue(result.handshape_score) ?? 0)) / 3,
-            }} />
 
             {result.coach_summary ? (
               <View style={styles.card}>

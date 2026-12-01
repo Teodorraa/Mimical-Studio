@@ -85,11 +85,11 @@ export function PredictionCard({ result }: { result: VerifyResult }) {
     <View style={styles.predictionCard}>
       <Text style={styles.predictionEyebrow}>Model Prediction</Text>
       <Text style={styles.predictionSign}>
-        {result.detected_sign || 'No sign detected'}
+        {result.detected_sign || 'No clear match'}
       </Text>
-      <Text style={styles.predictionConfidence}>
-        Confidence {formatPercent(result.confidence)}
-      </Text>
+      {result.detected_sign && Number(result.confidence) > 0 && <Text style={styles.predictionConfidence}>
+        {result.recognition_method ? 'Reference similarity' : 'Confidence'} {formatPercent(result.confidence)}
+      </Text>}
 
       {alternatives.length > 0 ? (
         <View style={styles.alternativePredictions}>
