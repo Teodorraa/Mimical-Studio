@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+from functools import lru_cache
+
 import html
 import json
+import logging
 import os
 import re
 from pathlib import Path
 from urllib.parse import quote, urlparse, urlunparse
 from urllib.request import Request, urlopen
+from zipfile import BadZipFile
 
 import numpy as np
 from django.conf import settings
@@ -14,6 +18,7 @@ from django.conf import settings
 from .mediapipe_utils import DEFAULT_TARGET_FRAME_COUNT, extract_landmark_sequence_from_video, normalize_sign_name
 from .signasl_sources import get_signasl_vidref, get_signasl_widget_url
 
+from .family_signs import recognize_parent_sign
 from .hand_shapes import CANONICAL_HAND_SHAPES
 from .sign_profiles import DEFAULT_BODY_ANCHORS, SYNTHETIC_TEMPLATE_SIGNS, TEMPLATE_PROFILES
 
@@ -430,33 +435,182 @@ def save_template_from_video(
     return template_path
 
 
+def _sequence_descriptor(frames):
+    frames = _resample_sequence_frames(frames, DEFAULT_TARGET_FRAME_COUNT)
+    hands = np.asarray([frame["hand_landmarks"] for frame in frames], dtype=np.float32)
+    palm = np.asarray([frame["palm_size"] for frame in frames]).clip(1e-5)
+    relative = (hands - hands[:, :1]) / palm[:, None, None]
+    # Mirror left-handed demonstrations into the same coordinate system.
+    x_direction = np.asarray([-1 if f["handedness"] == "left" else 1 for f in frames])
+    relative[:, :, 0] *= x_direction[:, None]
+    body = _position_features(frames, "shoulder_center")
+    second = np.asarray([float("secondary_hand_landmarks" in f) for f in frames])
+    return np.column_stack((relative.reshape(len(frames), -1), 2 * body, second))
+
+
+@lru_cache(maxsize=128)
+def _reference_descriptor(path, modified):
+    template = json.loads(path.read_text())
+    if template["frames"]:
+        return _sequence_descriptor(template["frames"])
+    return None
+
+
+def rank_recorded_templates(sequence):
+    if not sequence["frames"] or sequence["usable_frame_count"] < 4:
+        return []
+    observed = _sequence_descriptor(sequence["frames"])
+    ranked = []
+    for path in TEMPLATE_DIR.glob("*.json"):
+        reference = _reference_descriptor(path, path.stat().st_mtime_ns)
+        if reference is None:
+            continue
+        distance = float(np.sqrt(np.mean(np.square(reference - observed))))
+        ranked.append((distance, path.stem))
+    # Similarities, not calibrated probabilities. Reject distant unknown gestures.
+    return [{"sign": sign, "score": round(100 * np.exp(-distance), 1)}
+            for distance, sign in sorted(ranked)[:3] if distance <= 0.65]
+
+
+def _letter_stroke(frames, letter):
+    # Isolate the stroke while the index (Z) or pinky (J) is extended.
+    tip, base, folded, folded_base = (8, 5, 20, 17) if letter == "z" else (20, 17, 8, 5)
+    positions, active = [], []
+    for frame in frames:
+        hand = np.asarray(frame["hand_landmarks"])
+        lengths = np.linalg.norm(hand - hand[0], axis=1)
+        extension = lengths[tip] / max(lengths[base], 1e-6)
+        other = lengths[folded] / max(lengths[folded_base], 1e-6)
+        active.append(extension > 1.25 and extension - other > 0.20)
+        origin = np.asarray(frame["anchors"]["shoulder_center"][:2])
+        positions.append((hand[tip, :2] - origin) / frame["scale_hint"])
+    selected = np.flatnonzero(active)
+    if len(selected) < 5:
+        return None
+    # Keep brief tracking dropouts inside the stroke, excluding long idle gaps.
+    runs = np.split(selected, np.flatnonzero(np.diff(selected) > 3) + 1)
+    longest = max(runs, key=len)
+    path = np.asarray(positions[longest[0]:longest[-1] + 1])
+    if len(path) < 5:
+        return None
+    path = np.column_stack([np.convolve(axis, [0.25, 0.5, 0.25], mode="valid") for axis in path.T])
+    extent = np.max(np.ptp(path, axis=0))
+    if extent < 0.15:
+        return None
+    path = (path - path[0]) / extent
+    arc = np.r_[0, np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))]
+    grid = np.linspace(0, arc[-1], 20)
+    sampled = np.column_stack([np.interp(grid, arc, axis) for axis in path.T])
+    return sampled - sampled.mean(axis=0)
+
+
+def _rank_motion_letters(sequence):
+    matches = []
+    if sequence["usable_frame_count"] < 6:
+        return matches
+    for letter in ("j", "z"):
+        observed = _letter_stroke(sequence["frames"], letter)
+        if observed is None:
+            continue
+        reference = _letter_stroke(load_template(letter)["frames"], letter)
+        if reference is None:
+            continue
+        # Accommodate a small camera roll while preserving the stroke's direction.
+        distances = []
+        for degrees in (-15, 0, 15):
+            angle = np.deg2rad(degrees)
+            rotation = np.array([[np.cos(angle), -np.sin(angle)], [np.sin(angle), np.cos(angle)]])
+            for direction in (-1, 1):
+                aligned = (observed * [direction, 1]) @ rotation
+                distances.append(np.linalg.norm(aligned - reference, axis=1).mean())
+        distance = min(distances)
+        matches.append({"sign": letter, "score": round(float(100 * np.exp(-distance)), 1)})
+    return sorted(matches, key=lambda item: -item["score"])
+
+
+@lru_cache(maxsize=64)
+def _word_forms(path, modified, sign):
+    forms = []
+    with np.load(path, allow_pickle=False) as bank:
+        for index in np.flatnonzero(bank["labels"] == sign):
+            key = f"form_{index}"
+            if key in bank:
+                sequence = json.loads(bank[key].tobytes())
+                forms.append((sequence, _sequence_descriptor(sequence["frames"])))
+    return forms
+
+
 def compare_video_to_template(video_source, sign_name: str, *, passing_score: float = 70.0) -> dict:
     user_sequence = extract_landmark_sequence_from_video(video_source, target_frames=DEFAULT_TARGET_FRAME_COUNT)
     
-    # Load template from reference video instead of JSON file
-    reference_video_path = get_reference_video_path(sign_name)
-    if reference_video_path is not None and reference_video_path.exists():
-        # Extract landmarks from the reference video
-        template_sequence = extract_landmark_sequence_from_video(reference_video_path, target_frames=DEFAULT_TARGET_FRAME_COUNT)
-        template = {
-            "exercise": normalize_sign_name(sign_name),
-            "frames": template_sequence.get("frames", []),
-            "profile": {"label": normalize_sign_name(sign_name), "anchor": "shoulder_center"},
-            "source": "reference_video",
-        }
-    else:
-        # Fallback to JSON template if reference video not found
-        template = load_template(sign_name)
-    
+    template = load_template(sign_name)
+    motion_letter = normalize_sign_name(sign_name) in {"j", "z"}
+    ranked = _rank_motion_letters(user_sequence) if motion_letter else rank_recorded_templates(user_sequence)
+
+    method = "fingertip_stroke" if motion_letter else "landmark_sequence"
+    path = Path(settings.BASE_DIR).parent / "data/models/asl_citizen_i3d/word_examples.npz"
+    use_word_examples = len(sign_name) > 1 and os.getenv("ASL_USE_WORD_EXAMPLES") == "1"
+    needs_word_model = use_word_examples and (not ranked or ranked[0]["score"] < 90)
+    if needs_word_model:
+        # A weak gallery match is insufficient even if the video classifier
+        # abstains, tracking is incomplete, or the optional model is unavailable.
+        ranked = []
+    if needs_word_model and user_sequence["usable_frame_count"] >= 8:
+        try:
+            from .asl_citizen.inference import rank_word_examples
+            if hasattr(video_source, "seek"):
+                video_source.seek(0)
+            ranked = rank_word_examples(video_source, path, user_sequence)
+            method = "i3d_word_pose"
+        except (OSError, ValueError, RuntimeError, ImportError, KeyError, BadZipFile) as exc:
+            logging.getLogger(__name__).warning("Video example comparison unavailable: %s", exc)
+    parent_signs = {"mother", "father"}
+    if sign_name in parent_signs and (not ranked or (
+        method == "i3d_word_pose" and ranked[0]["sign"] in parent_signs
+    )):
+        parent_sign = recognize_parent_sign(user_sequence)
+        # Confirm uncertain family signs using the distinguishing thumb position.
+        if not ranked or ranked[0]["sign"] != parent_sign:
+            ranked = [{"sign": parent_sign, "score": 0.0}] if parent_sign else []
+            method = "thumb_placement"
     comparison = compare_sequence_to_template(
         user_sequence=user_sequence,
         template=template,
         passing_score=passing_score,
     )
-    comparison["template_path"] = str(reference_video_path or get_template_path(sign_name))
+    if (use_word_examples and ranked and ranked[0]["sign"] == sign_name
+            and not comparison["correct"] and path.is_file()):
+        observed = _sequence_descriptor(user_sequence["frames"])
+        try:
+            forms = _word_forms(path, path.stat().st_mtime_ns, sign_name)
+        except (OSError, ValueError, KeyError, BadZipFile) as exc:
+            logging.getLogger(__name__).warning("Word form examples unavailable: %s", exc)
+            forms = []
+        if forms:
+            exemplar, _ = min(forms, key=lambda pair: np.square(pair[1] - observed).mean())
+            alternate_template = {**exemplar, "exercise": sign_name, "profile": template.get("profile", {})}
+            alternative = compare_sequence_to_template(user_sequence, alternate_template, passing_score=passing_score)
+            if (alternative["correct"], alternative["score"]) > (comparison["correct"], comparison["score"]):
+                comparison = alternative
+                template = {"source": "local_word_examples"}
+    comparison["template_path"] = str(path if template.get("source") == "local_word_examples" else get_template_path(sign_name))
     comparison["template_source"] = template.get("source")
     comparison["template_signasl_vidref"] = template.get("signasl_vidref")
     comparison["template_reference_video_url"] = template.get("reference_video_url")
+    comparison["recognition_method"] = method
+    comparison["candidates"] = ranked
+    detected = ranked[0]["sign"] if ranked else None
+    comparison["detected_sign"] = detected
+    if motion_letter:
+        target_score = next((r["score"] for r in ranked if r["sign"] == sign_name), 0.0)
+        comparison["score"] = comparison["motion_score"] = target_score
+        comparison["correct"] = target_score >= passing_score
+        if ranked and ranked[0]["score"] < passing_score:
+            detected = None
+            comparison["detected_sign"] = None
+    comparison["correct"] &= detected == normalize_sign_name(sign_name)
+    if detected != normalize_sign_name(sign_name):
+        comparison["score"] = 0.0
     return comparison
 
 
@@ -577,7 +731,7 @@ def compare_sequence_to_template(user_sequence: dict, template: dict, *, passing
     horizontal_displacement = float(abs(net_user_motion[0]))
     vertical_displacement = float(abs(net_user_motion[1]))
     min_required_frames = min(8, target_frame_count)
-    trimmed_user_frame_count = len(user_frames)
+    trimmed_user_frame_count = min(len(user_frames), user_sequence.get("usable_frame_count", len(user_frames)))
     component_floors_met = (
         shape_score >= scoring_config["shape_floor"]
         and position_score >= scoring_config["position_floor"]

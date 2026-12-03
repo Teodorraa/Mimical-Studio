@@ -464,6 +464,8 @@ def build_alphabet_response(prediction, expected_letter=None):
             f'The handshape looks closest to "{predicted_letter.upper()}" with {confidence:.0f}% confidence.'
         )
 
+    if prediction["analysis"].get("summary") == "reference_handshape" and is_correct is not False:
+        coach_summary = f'The handshape matches the reference for "{predicted_letter.upper()}".'
     return {
         "predicted_letter": predicted_letter,
         "confidence": confidence,

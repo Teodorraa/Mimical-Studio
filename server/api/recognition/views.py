@@ -7,6 +7,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .alphabet_cnn import get_alphabet_cnn_predictor
+from .alphabet_references import reference_prediction
+from .alphabet_clip import get_alphabet_clip_predictor
 from .alphabet_feedback import analyze_asl_landmarks, build_alphabet_response, _normalize_expected_letter
 from .exceptions import RecognitionConfigurationError, RecognitionDependencyError
 from .hand_detection import detect_hand_landmarks
@@ -32,11 +34,20 @@ class AlphabetPredictView(APIView):
     """
 
     def _predict_alphabet(self, image, landmarks):
-        if os.getenv("ASL_ALPHABET_CLASSIFIER", "cnn").strip().lower() == "rules":
+        backend = os.getenv("ASL_ALPHABET_CLASSIFIER", "auto").strip().lower()
+        if backend == "rules":
             return analyze_asl_landmarks(landmarks)
 
+        # Older installs selected "cnn" for the bundled ResNet, which collapses
+        # to E on camera photos. Use a CNN only for an explicitly supplied model.
+        use_custom_cnn = backend == "cnn" and bool(os.getenv("ASL_ALPHABET_CNN_MODEL_DIR"))
+        if not use_custom_cnn:
+            matched = reference_prediction(landmarks, image.size)
+            if matched:
+                matched["landmark_analysis"] = analyze_asl_landmarks(landmarks)["analysis"]
+                return matched
         try:
-            predictor = get_alphabet_cnn_predictor()
+            predictor = get_alphabet_cnn_predictor() if use_custom_cnn else get_alphabet_clip_predictor()
             if predictor.is_available:
                 prediction = predictor.predict(image, landmarks=landmarks)
                 return {
@@ -48,7 +59,9 @@ class AlphabetPredictView(APIView):
                 }
         except RecognitionDependencyError:
             raise
-        except Exception:
+        except Exception as exc:
+            if not use_custom_cnn:
+                raise RecognitionDependencyError("Could not load or run the local alphabet CLIP model.") from exc
             logger.exception("Alphabet CNN prediction failed; falling back to landmark rules")
 
         return analyze_asl_landmarks(landmarks)
@@ -85,6 +98,11 @@ class AlphabetPredictView(APIView):
                 )
 
             expected_letter = _normalize_expected_letter(request.data.get("expected_letter"))
+            if expected_letter in {"j", "z"}:
+                return Response(
+                    {"detail": f"{expected_letter.upper()} uses movement and requires video practice."},
+                    status=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                )
             prediction = self._predict_alphabet(image, landmarks)
             letter = prediction["predicted_letter"]
 

@@ -274,9 +274,9 @@ export async function submitAttempt(
   data: {
     score?: number;
     accuracy_score?: number;
-    speed_score?: number;
-    handshape_score?: number;
-    detected_sign?: string;
+    speed_score?: number | null;
+    handshape_score?: number | null;
+    detected_sign?: string | null;
     coach_summary?: string;
     feedback_items?: unknown[];
     tracking_data?: Record<string, unknown>;
@@ -304,12 +304,13 @@ export async function submitAttempt(
 }
 
 export type VerifyResult = {
+  recognition_method?: string;
   is_correct: boolean;
   confidence: number;
-  detected_sign: string;
+  detected_sign: string | null;
   accuracy_score: number;
-  handshape_score: number;
-  speed_score: number;
+  handshape_score: number | null;
+  speed_score: number | null;
   coach_summary: string;
   feedback_items: string[];
   candidates?: Array<{
@@ -444,7 +445,10 @@ export async function getMyAttempts(): Promise<Attempt[]> {
   const response = await fetchWithNetworkHint(`${API_ROOT_URL}/me/attempts/`, {
     headers: { 'Authorization': `Token ${token}` },
   });
-  if (!response.ok) throw new Error('Failed to fetch attempts');
+  if (response.status === 401) {
+    throw new Error('Your saved login is no longer valid on this server. Sign out and sign in again.');
+  }
+  if (!response.ok) return throwWithApiDetail(response, `Could not load your attempts (HTTP ${response.status}).`);
   return response.json();
 }
 

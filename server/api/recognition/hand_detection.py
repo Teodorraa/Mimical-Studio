@@ -4,7 +4,6 @@ from functools import lru_cache
 import numpy as np
 
 from .exceptions import RecognitionDependencyError
-from .foreground_utils import detect_with_optional_foreground_isolation
 from .mediapipe_utils import get_holistic_task_path
 
 logger = logging.getLogger(__name__)
@@ -55,7 +54,7 @@ def _get_tasks_holistic_detector():
         ),
         running_mode=vision.RunningMode.IMAGE,
         output_face_blendshapes=False,
-        output_segmentation_mask=True,
+        output_segmentation_mask=False,
     )
     return mp, vision.HolisticLandmarker.create_from_options(options)
 
@@ -66,9 +65,18 @@ def detect_hand_landmarks(pil_image):
     """
     img_np = np.array(pil_image)
 
+    hand_task = get_holistic_task_path().with_name("hand_landmarker.task")
+    if hand_task.is_file():
+        import mediapipe as mp
+        result = _get_hand_detector(str(hand_task)).detect(
+            mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(img_np))
+        )
+        if result.hand_landmarks:
+            return max(result.hand_landmarks, key=_bbox_area_for_landmarks)
+
     try:
         mp, detector = _get_tasks_holistic_detector()
-        result = detect_with_optional_foreground_isolation(mp, detector, img_np)
+        result = detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=img_np))
         return _choose_primary_hand_landmarks(
             getattr(result, "left_hand_landmarks", None),
             getattr(result, "right_hand_landmarks", None),
@@ -103,3 +111,12 @@ def detect_hand_landmarks(pil_image):
     if getattr(result, "multi_hand_landmarks", None):
         return result.multi_hand_landmarks[0].landmark
     return None
+
+
+@lru_cache(maxsize=1)
+def _get_hand_detector(path):
+    from mediapipe.tasks.python import BaseOptions, vision
+    options = vision.HandLandmarkerOptions(
+        base_options=BaseOptions(model_asset_path=path), num_hands=2,
+    )
+    return vision.HandLandmarker.create_from_options(options)

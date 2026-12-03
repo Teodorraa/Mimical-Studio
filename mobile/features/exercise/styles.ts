@@ -31,15 +31,14 @@ export const styles = StyleSheet.create({
   // Camera
   cameraWrapper: {
     width: '100%',
-    aspectRatio: 3 / 4,
+    aspectRatio: 4 / 3,
     borderRadius: 16,
     overflow: 'hidden',
     backgroundColor: '#000',
   },
   cameraWrapperWeb: {
     width: '100%',
-    maxWidth: 400,
-    aspectRatio: 3 / 4,
+    maxWidth: 720,
     alignSelf: 'center',
   },
   camera: { flex: 1 },
