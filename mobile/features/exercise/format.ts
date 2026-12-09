@@ -54,24 +54,6 @@ export function formatSignText(value: string | null | undefined) {
   return normalized.replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
-export function toNumericValue(value: unknown) {
-  if (typeof value === 'number') {
-    return Number.isFinite(value) ? value : null;
-  }
-
-  if (typeof value === 'string') {
-    const parsed = Number.parseFloat(value);
-    return Number.isFinite(parsed) ? parsed : null;
-  }
-
-  return null;
-}
-
-export function formatPercent(value: unknown, digits = 0) {
-  const numericValue = toNumericValue(value);
-  return `${(numericValue ?? 0).toFixed(digits)}%`;
-}
-
 export function isAlphabetDetectionError(message: string) {
   const normalized = message.toLowerCase();
   return (

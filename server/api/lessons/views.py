@@ -1,7 +1,7 @@
 from decimal import Decimal
 import logging
 import os
-from django.db.models import Count
+from django.db.models import Case, Count, When
 from django.utils import timezone
 from rest_framework import generics, permissions, status, filters
 from rest_framework.response import Response
@@ -19,6 +19,12 @@ from recognition.mediapipe_utils import normalize_sign_name
 XP_PER_LESSON = 20
 
 
+CURRICULUM_ORDER = (
+    'alphabet', 'numbers-1-5', 'numbers-6-10', 'yes-no', 'greetings',
+    'colors', 'family', 'food-drink', 'feelings', 'common-questions', 'asking-for-help',
+)
+
+
 class LessonListView(generics.ListAPIView):
     serializer_class = LessonListSerializer
     permission_classes = [permissions.AllowAny]
@@ -34,7 +40,12 @@ class LessonListView(generics.ListAPIView):
             qs = qs.filter(sign_language__iexact=sign_language)
         if difficulty:
             qs = qs.filter(difficulty=difficulty)
-        return qs
+        return qs.order_by(
+            Case(*(When(slug=slug, then=index) for index, slug in enumerate(CURRICULUM_ORDER)),
+                 default=len(CURRICULUM_ORDER)),
+            Case(When(difficulty='beginner', then=0), When(difficulty='intermediate', then=1), default=2),
+            'title', 'pk',
+        )
 
 
 class LessonDetailView(generics.RetrieveAPIView):
@@ -76,8 +87,8 @@ class AttemptUpdateView(generics.UpdateAPIView):
         "completed_at": "2026-03-26T12:00:00Z"
     }
 
-    When the attempt is marked completed, the overall score is computed,
-    user XP and streak are updated, and lesson progress is recorded.
+    When the attempt is marked completed, its binary result, user XP and streak
+    are updated, and lesson progress is recorded.
     """
     serializer_class = AttemptCreateUpdateSerializer
     http_method_names = ['patch']
@@ -91,19 +102,15 @@ class AttemptUpdateView(generics.UpdateAPIView):
         if attempt.status != Attempt.Status.COMPLETED:
             return
 
-        # Compute overall score as average of available subscores
-        subscores = [s for s in [attempt.accuracy_score, attempt.handshape_score, attempt.speed_score] if s is not None]
-        if subscores:
-            attempt.score = sum(subscores) / len(subscores)
-            if (attempt.exercise.exercise_type == Exercise.ExerciseType.GESTURE_PRACTICE
-                    and "detected_sign" in serializer.validated_data
-                    and normalize_sign_name(attempt.detected_sign) != normalize_sign_name(attempt.exercise.expected_sign)):
-                attempt.score = Decimal(0)
-            attempt.save(update_fields=['score'])
-
         exercise = attempt.exercise
         lesson = exercise.lesson
-        passing = Decimal(exercise.passing_score)
+        is_correct = (
+            bool(attempt.detected_sign)
+            and normalize_sign_name(attempt.detected_sign)
+            == normalize_sign_name(exercise.expected_sign)
+        )
+        attempt.score = Decimal(100 if is_correct else 0)
+        attempt.save(update_fields=['score'])
 
         # Update lesson progress
         progress, _ = UserLessonProgress.objects.get_or_create(
@@ -112,13 +119,13 @@ class AttemptUpdateView(generics.UpdateAPIView):
         progress.attempts_count += 1
         if attempt.score and attempt.score > progress.best_score:
             progress.best_score = attempt.score
-        if attempt.score and attempt.score >= passing and not progress.is_completed:
+        if is_correct and not progress.is_completed:
             progress.is_completed = True
             progress.completed_at = timezone.now()
         progress.save()
 
-        # Award XP and update streak on completion (only if passed)
-        if attempt.score and attempt.score >= passing:
+        # Award XP and update streak only when the target sign was recognized.
+        if is_correct:
             user = self.request.user
             user.xp += XP_PER_LESSON
             today = timezone.now().date()

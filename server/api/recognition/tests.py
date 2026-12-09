@@ -277,6 +277,7 @@ class AlphabetPredictViewTests(APITestCase):
         self.assertEqual(response.data["predicted_letter"], "w")
         self.assertEqual(response.data["analysis"]["summary"], "cnn")
         self.assertTrue(response.data["is_correct"])
+        self.assertNotIn("%", response.data["coach_summary"])
 
         mock_detect_hand_landmarks.return_value = build_four_finger_landmarks(pinky_up=True, spread=0.00)
         response = self.client.post(

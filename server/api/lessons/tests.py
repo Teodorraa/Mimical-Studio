@@ -7,7 +7,7 @@ from rest_framework.test import APITestCase
 
 from users.models import User
 
-from .models import Attempt, Exercise, Lesson
+from .models import Attempt, Exercise, Lesson, UserLessonProgress
 
 
 class VerifySignApiTests(APITestCase):
@@ -151,6 +151,8 @@ class VerifySignApiTests(APITestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.data["is_correct"])
         self.assertTrue(any("forehead" in tip for tip in response.data["feedback_items"]))
+        self.assertNotIn("%", response.data["coach_summary"])
+        self.assertTrue(all("%" not in tip for tip in response.data["feedback_items"]))
         fields = ("accuracy_score", "handshape_score", "speed_score", "detected_sign", "feedback_items")
         payload = {field: response.data[field] for field in fields}
         saved = self.client.patch(f"/api/attempts/{self.attempt.id}/",
@@ -197,3 +199,22 @@ class VerifySignApiTests(APITestCase):
         self.user.refresh_from_db()
         self.assertEqual(self.attempt.score, 0)
         self.assertEqual(self.user.xp, 0)
+        self.assertFalse(
+            UserLessonProgress.objects.get(user=self.user, lesson=self.lesson).is_completed
+        )
+
+    def test_correct_sign_earns_credit_without_a_score_threshold(self):
+        response = self.client.patch(
+            f"/api/attempts/{self.attempt.id}/",
+            {"status": "completed", "detected_sign": "hello", "accuracy_score": 5,
+             "handshape_score": 5, "speed_score": 5},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.attempt.refresh_from_db()
+        self.user.refresh_from_db()
+        self.assertEqual(self.attempt.score, 100)
+        self.assertEqual(self.user.xp, 20)
+        self.assertTrue(
+            UserLessonProgress.objects.get(user=self.user, lesson=self.lesson).is_completed
+        )

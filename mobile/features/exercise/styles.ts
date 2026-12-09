@@ -110,15 +110,6 @@ export const styles = StyleSheet.create({
     padding: 18,
     gap: 6,
   },
-  predictionEyebrow: {
-    fontSize: 12,
-    fontWeight: '700',
-    letterSpacing: 1,
-    textTransform: 'uppercase',
-    color: 'rgba(239,234,221,0.75)',
-  },
-  predictionSign: { fontSize: 28, fontWeight: 'bold', color: '#EFEADD' },
-  predictionConfidence: { fontSize: 15, color: '#EFEADD' },
   predictionSummary: { fontSize: 14, lineHeight: 20, color: 'rgba(239,234,221,0.88)', marginTop: 4 },
   predictionFeedbackItem: { fontSize: 14, color: '#EFEADD', lineHeight: 20 },
   alphabetCaptureNotice: {
@@ -128,34 +119,6 @@ export const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: 8,
   },
-  alternativePredictions: {
-    marginTop: 10,
-    paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(239,234,221,0.2)',
-    gap: 8,
-  },
-  alternativeTitle: { fontSize: 13, fontWeight: '700', color: 'rgba(239,234,221,0.8)' },
-  alternativeRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  alternativeSign: { fontSize: 15, color: '#EFEADD' },
-  alternativeScore: { fontSize: 15, fontWeight: '700', color: '#EFEADD' },
-
-  scoreRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: palette.background,
-  },
-  scoreLabel: { fontSize: 14, color: palette.text },
-  scoreLabelBold: { fontWeight: 'bold' },
-  scoreValue: { fontSize: 14, color: palette.text, fontWeight: '600' },
-  scoreValueBold: { color: palette.text, fontWeight: 'bold' },
-
   feedbackList: { marginTop: 10, gap: 4 },
   feedbackItem: { fontSize: 14, color: palette.text, lineHeight: 20 },
 

@@ -1,9 +1,8 @@
 import React from 'react';
 import { Platform, Text, View } from 'react-native';
 import { WebView } from 'react-native-webview';
-import type { VerifyResult } from '../../lib/auth-api';
 import { getVidref } from '../../lib/signasl-map';
-import { formatSignText, formatPercent } from './format';
+import { formatSignText } from './format';
 import { styles } from './styles';
 
 export function ExerciseCard({ attempt }: { attempt: any }) {
@@ -76,76 +75,27 @@ export function SignAslVideo({ expectedSign }: { expectedSign: string }) {
   );
 }
 
-export function PredictionCard({ result }: { result: VerifyResult }) {
-  const alternatives = (result.candidates ?? []).filter(
-    (candidate) => candidate.sign !== result.detected_sign
-  );
-
-  return (
-    <View style={styles.predictionCard}>
-      <Text style={styles.predictionEyebrow}>Model Prediction</Text>
-      <Text style={styles.predictionSign}>
-        {result.detected_sign || 'No clear match'}
-      </Text>
-      {result.detected_sign && Number(result.confidence) > 0 && <Text style={styles.predictionConfidence}>
-        {result.recognition_method ? 'Reference similarity' : 'Confidence'} {formatPercent(result.confidence)}
-      </Text>}
-
-      {alternatives.length > 0 ? (
-        <View style={styles.alternativePredictions}>
-          <Text style={styles.alternativeTitle}>Other guesses</Text>
-          {alternatives.slice(0, 2).map((candidate) => (
-            <View
-              key={`${candidate.sign}-${candidate.class_index ?? candidate.model_label ?? 'candidate'}`}
-              style={styles.alternativeRow}
-            >
-              <Text style={styles.alternativeSign}>{candidate.sign}</Text>
-              <Text style={styles.alternativeScore}>{formatPercent(candidate.score)}</Text>
-            </View>
-          ))}
-        </View>
-      ) : null}
-    </View>
-  );
-}
-
-export function ScoresCard({ attempt }: { attempt: any }) {
-  return (
-    <View style={styles.card}>
-      <Text style={styles.cardTitle}>Scores</Text>
-      {attempt.accuracy_score != null && (
-        <ScoreRow label="Accuracy" value={attempt.accuracy_score} />
-      )}
-      {attempt.speed_score != null && (
-        <ScoreRow label="Speed" value={attempt.speed_score} />
-      )}
-      {attempt.handshape_score != null && (
-        <ScoreRow label="Handshape" value={attempt.handshape_score} />
-      )}
-      {attempt.score != null && (
-        <ScoreRow label="Overall" value={attempt.score} bold />
-      )}
-    </View>
-  );
-}
-
-function ScoreRow({ label, value, bold }: { label: string; value: unknown; bold?: boolean }) {
-  return (
-    <View style={styles.scoreRow}>
-      <Text style={[styles.scoreLabel, bold && styles.scoreLabelBold]}>{label}</Text>
-      <Text style={[styles.scoreValue, bold && styles.scoreValueBold]}>
-        {formatPercent(value, 1)}
-      </Text>
-    </View>
-  );
-}
-
 export function FeedbackCard({ attempt }: { attempt: any }) {
+  const hasPercentage = (value: string) => /\d+(?:\.\d+)?\s*%/.test(value);
+  const summary =
+    typeof attempt.coach_summary === 'string' && !hasPercentage(attempt.coach_summary)
+      ? attempt.coach_summary
+      : '';
+  const feedbackItems = Array.isArray(attempt.feedback_items)
+    ? attempt.feedback_items.filter(
+        (item: unknown): item is string => typeof item === 'string' && !hasPercentage(item)
+      )
+    : [];
+
+  if (!summary && feedbackItems.length === 0) {
+    return null;
+  }
+
   return (
     <View style={styles.card}>
       <Text style={styles.cardTitle}>Coach Feedback</Text>
-      <Text style={styles.cardBody}>{attempt.coach_summary}</Text>
-      {attempt.feedback_items?.map((item: string, i: number) => (
+      {summary ? <Text style={styles.cardBody}>{summary}</Text> : null}
+      {feedbackItems.map((item, i) => (
         <Text key={i} style={styles.feedbackItem}>• {item}</Text>
       ))}
     </View>

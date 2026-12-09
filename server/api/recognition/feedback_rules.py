@@ -12,12 +12,11 @@ def build_exercise_feedback(sign_name: str, comparison: dict) -> tuple[str, list
     for component in ("shape_score", "position_score", "motion_score"):
         if component in comparison:
             metrics[component] = comparison[component]
-    score = comparison.get("score", 0.0)
     correct = comparison.get("correct", False)
 
     if metrics.get("usable_frames", 0) == 0:
         return (
-            "Your hands were not visible clearly enough to score this sign.",
+            "Your hands were not visible clearly enough to recognize this sign.",
             [
                 "Keep your hand and upper body fully inside the frame.",
                 "Use brighter lighting so MediaPipe can track your hand landmarks.",
@@ -345,13 +344,13 @@ def build_exercise_feedback(sign_name: str, comparison: dict) -> tuple[str, list
 
     if correct:
         if strong_parts:
-            summary = f"Nice work. Your {label} sign scored {score:.0f}% and the {', '.join(strong_parts)} looked strong."
+            summary = f"Nice work. Your {label} sign matched the reference, and the {', '.join(strong_parts)} looked strong."
         else:
-            summary = f"Nice work. Your {label} sign matched the reference pattern with a score of {score:.0f}%."
+            summary = f"Nice work. Your {label} sign matched the reference pattern."
     else:
         if feedback_items:
-            summary = f"Your {label} sign is close, but it still needs a few adjustments. Current score: {score:.0f}%."
+            summary = f"Your {label} sign is close, but it still needs a few adjustments."
         else:
-            summary = f"Your {label} sign did not match the reference closely enough yet. Current score: {score:.0f}%."
+            summary = f"Your {label} sign did not match the reference closely enough yet."
 
     return summary, feedback_items

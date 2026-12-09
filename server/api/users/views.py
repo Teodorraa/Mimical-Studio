@@ -1,35 +1,91 @@
+import math
+import re
+import secrets
+from datetime import timedelta
+from smtplib import SMTPException
+
 from django.conf import settings
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.core.mail import send_mail
+from django.db import IntegrityError, transaction
+from django.db.models import F
+from django.utils.crypto import constant_time_compare, salted_hmac
 from django.utils import timezone
 from rest_framework import generics, permissions, status
 from rest_framework.authtoken.models import Token
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import OTPCode, User
-from .serializers import LoginSerializer, RegisterSerializer, UserProfileSerializer
+from .models import OTPCode, RegistrationCode, User
+from .serializers import LeaderboardSerializer, LoginSerializer, RegisterSerializer, UserProfileSerializer
 
 
-class RegisterView(generics.CreateAPIView):
-    queryset = User.objects.all()
-    serializer_class = RegisterSerializer
+def registration_digest(email, code):
+    return salted_hmac('users.registration', f'{email}:{code}', algorithm='sha256').hexdigest()
+
+
+class RegisterView(APIView):
     permission_classes = (permissions.AllowAny,)
 
-    def create(self, request, *args, **kwargs):
-        serializer = self.get_serializer(data=request.data)
+    def post(self, request):
+        serializer = RegisterSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        user = serializer.save()
-        token, _ = Token.objects.get_or_create(user=user)
-        profile_data = UserProfileSerializer(user).data
-        return Response(
-            {
-                'token': token.key,
-                'user': profile_data,
-            },
-            status=status.HTTP_201_CREATED,
-        )
+        email = serializer.validated_data['email']
+        now = timezone.now()
+        code = f'{secrets.randbelow(1_000_000):06d}'
+        digest = registration_digest(email, code)
+        with transaction.atomic():
+            RegistrationCode.objects.bulk_create(
+                [RegistrationCode(email=email, sent_at=now - timedelta(minutes=10))],
+                ignore_conflicts=True,
+            )
+            issued = RegistrationCode.objects.filter(
+                email=email, sent_at__lte=now - timedelta(seconds=60)
+            ).update(digest=digest, sent_at=now, attempts_left=5)
+            if not issued:
+                challenge = RegistrationCode.objects.get(email=email)
+                remaining = math.ceil((challenge.sent_at + timedelta(seconds=60) - now).total_seconds())
+                return Response({'email': email, 'resend_after': remaining}, status=202)
+        try:
+            send_mail(
+                'Verify your Mimical email',
+                f'Your registration code is {code}. It expires in 10 minutes.',
+                settings.DEFAULT_FROM_EMAIL, [email],
+            )
+        except (SMTPException, OSError):
+            RegistrationCode.objects.filter(email=email, digest=digest, sent_at=now).delete()
+            return Response({'detail': 'Could not send the verification email. Please try again.'}, status=503)
+        return Response({'email': email, 'resend_after': 60}, status=202)
+
+
+class VerifyRegistrationView(APIView):
+    permission_classes = (permissions.AllowAny,)
+
+    def post(self, request):
+        serializer = RegisterSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        email = serializer.validated_data['email']
+        code = request.data.get('code')
+        if not isinstance(code, str) or not re.fullmatch(r'[0-9]{6}', code):
+            return Response({'detail': 'Enter the 6-digit code.'}, status=400)
+        try:
+            with transaction.atomic():
+                active = RegistrationCode.objects.filter(
+                    email=email, attempts_left__gt=0,
+                    sent_at__gt=timezone.now() - timedelta(minutes=10),
+                )
+                if not active.update(attempts_left=F('attempts_left') - 1):
+                    return Response({'detail': 'Request a new verification code.'}, status=400)
+                challenge = RegistrationCode.objects.get(email=email)
+                if not constant_time_compare(challenge.digest, registration_digest(email, code)):
+                    return Response({'detail': 'Incorrect verification code.'}, status=400)
+                user = serializer.save()
+                token = Token.objects.create(user=user)
+                challenge.delete()
+        except IntegrityError:
+            return Response({'detail': 'Account details are already in use.'}, status=409)
+        return Response({'token': token.key, 'user': UserProfileSerializer(user).data}, status=201)
 
 
 class LoginView(APIView):
@@ -113,7 +169,7 @@ class LeaderboardView(APIView):
 
     def get(self, request):
         top_users = User.objects.order_by('-xp')[:20]
-        serializer = UserProfileSerializer(top_users, many=True)
+        serializer = LeaderboardSerializer(top_users, many=True)
         return Response(serializer.data)
 
 

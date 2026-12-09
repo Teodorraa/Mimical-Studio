@@ -29,8 +29,8 @@ import {
 import { palette } from '../../constants/colors';
 import { ScreenBackButton } from '../../components/screen-back-button';
 
-import { parseExerciseQueue, parseQueueIndex, normalizeSignText, formatSignText, toNumericValue, formatPercent, isAlphabetDetectionError, getAlphabetDetectionWarning } from './format';
-import { ExerciseCard, SignAslVideo, PredictionCard, ScoresCard, FeedbackCard } from './ExerciseCards';
+import { parseExerciseQueue, parseQueueIndex, normalizeSignText, formatSignText, isAlphabetDetectionError, getAlphabetDetectionWarning } from './format';
+import { ExerciseCard, SignAslVideo, FeedbackCard } from './ExerciseCards';
 import { styles } from './styles';
 
 type Phase = 'idle' | 'recording' | 'uploading' | 'results';
@@ -473,8 +473,9 @@ export default function Exercise() {
   const handleAlphabetSubmit = async () => {
     if (!alphabetPrediction) return;
     const expectedSign = attempt.exercise?.expected_sign ?? '';
-    const isCorrect = alphabetPrediction.is_correct ?? alphabetPrediction.predicted_letter === expectedSign;
-    const confidence = alphabetPrediction.confidence;
+    const isCorrect = alphabetPrediction.is_correct ?? (
+      normalizeSignText(alphabetPrediction.predicted_letter) === normalizeSignText(expectedSign)
+    );
     setIsSubmitting(true);
     try {
       const saved = await submitAttempt(attempt.id, {
@@ -485,7 +486,7 @@ export default function Exercise() {
         detected_sign: alphabetPrediction.predicted_letter,
         coach_summary: alphabetPrediction.coach_summary ?? (
           isCorrect
-            ? `Correct! The model recognized "${alphabetPrediction.predicted_letter.toUpperCase()}" with ${confidence.toFixed(0)}% confidence.`
+            ? `Correct! The model recognized "${alphabetPrediction.predicted_letter.toUpperCase()}".`
             : `The model saw "${alphabetPrediction.predicted_letter.toUpperCase()}" instead of "${expectedSign.toUpperCase()}". Try adjusting your hand position and lighting.`
         ),
         feedback_items: alphabetPrediction.feedback_items ?? [],
@@ -644,6 +645,8 @@ export default function Exercise() {
 
   const isQuiz = attempt.exercise?.exercise_type === 'quiz';
   const isAlphabetExercise = !isQuiz && /^[a-ik-y]$/i.test(attempt.exercise?.expected_sign ?? '');
+  const completedCorrectly =
+    normalizeSignText(attempt.detected_sign) === normalizeSignText(attempt.exercise?.expected_sign);
 
   // Already completed
   if (attempt.status !== 'in_progress') {
@@ -653,7 +656,10 @@ export default function Exercise() {
           <ScreenBackButton fallbackHref="/home" />
           <Text style={styles.title}>Exercise Complete</Text>
           <ExerciseCard attempt={attempt} />
-          {attempt.accuracy_score !== null && <ScoresCard attempt={attempt} />}
+          <View style={[styles.resultBanner, completedCorrectly ? styles.bannerPass : styles.bannerFail]}>
+            <Text style={styles.resultIcon}>{completedCorrectly ? '✓' : '✗'}</Text>
+            <Text style={styles.resultTitle}>{completedCorrectly ? 'Correct!' : 'Not quite'}</Text>
+          </View>
           {attempt.coach_summary && <FeedbackCard attempt={attempt} />}
           <TouchableOpacity style={styles.btn} onPress={() => router.back()}>
             <Text style={styles.btnText}>Back to Lesson</Text>
@@ -741,7 +747,9 @@ export default function Exercise() {
   // ── Alphabet photo mode ────────────────────────────────────────────────────
   if (isAlphabetExercise) {
     const expectedSign = attempt.exercise?.expected_sign ?? '';
-    const isCorrect = alphabetPrediction?.predicted_letter === expectedSign;
+    const isCorrect = alphabetPrediction?.is_correct ?? (
+      normalizeSignText(alphabetPrediction?.predicted_letter) === normalizeSignText(expectedSign)
+    );
     const isAlphabetCaptureDisabled =
       phase !== 'idle' || (Platform.OS === 'web' && !isWebCameraReady);
 
@@ -817,30 +825,18 @@ export default function Exercise() {
                 <Text style={styles.resultIcon}>{isCorrect ? '✓' : '✗'}</Text>
                 <View>
                   <Text style={styles.resultTitle}>{isCorrect ? 'Correct!' : 'Not quite'}</Text>
-                  <Text style={styles.resultSub}>
-                    Detected: {alphabetPrediction.predicted_letter.toUpperCase()} ({formatPercent(alphabetPrediction.confidence)})
-                  </Text>
+                  {!isCorrect && (
+                    <Text style={styles.resultSub}>
+                      Expected: {expectedSign.toUpperCase()}
+                    </Text>
+                  )}
                 </View>
               </View>
 
               <View style={styles.predictionCard}>
-                <Text style={styles.predictionEyebrow}>Model Prediction</Text>
-                <Text style={styles.predictionSign}>{alphabetPrediction.predicted_letter.toUpperCase()}</Text>
-                <Text style={styles.predictionConfidence}>{alphabetPrediction.analysis?.summary === 'reference_handshape' ? 'Reference similarity' : 'Confidence'} {formatPercent(alphabetPrediction.confidence)}</Text>
                 {alphabetPrediction.coach_summary ? (
                   <Text style={styles.predictionSummary}>{alphabetPrediction.coach_summary}</Text>
                 ) : null}
-                {alphabetPrediction.top_predictions.length > 1 && (
-                  <View style={styles.alternativePredictions}>
-                    <Text style={styles.alternativeTitle}>Other guesses</Text>
-                    {alphabetPrediction.top_predictions.slice(1).map((p) => (
-                      <View key={p.letter} style={styles.alternativeRow}>
-                        <Text style={styles.alternativeSign}>{p.letter.toUpperCase()}</Text>
-                        <Text style={styles.alternativeScore}>{formatPercent(p.confidence)}</Text>
-                      </View>
-                    ))}
-                  </View>
-                )}
                 {alphabetPrediction.feedback_items && alphabetPrediction.feedback_items.length > 0 ? (
                   <View style={styles.feedbackList}>
                     {alphabetPrediction.feedback_items.map((item, index) => (
@@ -956,16 +952,8 @@ export default function Exercise() {
                 <Text style={styles.resultTitle}>
                   {result.is_correct ? 'Sign recognized!' : result.detected_sign ? 'Different sign detected' : 'Try another recording'}
                 </Text>
-                {result.detected_sign ? (
-                  <Text style={styles.resultSub}>
-                    Detected: {result.detected_sign}
-                    {(toNumericValue(result.confidence) ?? 0) > 0 ? ` (${formatPercent(result.confidence)})` : ''}
-                  </Text>
-                ) : null}
               </View>
             </View>
-
-            <PredictionCard result={result} />
 
             {result.coach_summary ? (
               <View style={styles.card}>

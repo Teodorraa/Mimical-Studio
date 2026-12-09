@@ -12,10 +12,10 @@ import { useEffect, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useAuth } from '../context/auth-context';
-import { login, register, forgotPassword, resetPassword } from '../lib/auth-api';
+import { login, register, verifyRegistration, forgotPassword, resetPassword } from '../lib/auth-api';
 import { palette } from '../constants/colors';
 
-type Step = 'credentials' | 'forgot-email' | 'forgot-reset';
+type Step = 'credentials' | 'verify-signup' | 'forgot-email' | 'forgot-reset';
 
 export default function Auth() {
   const router = useRouter();
@@ -32,6 +32,15 @@ export default function Auth() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+
+  const [signupCode, setSignupCode] = useState('');
+  const [resendSeconds, setResendSeconds] = useState(0);
+
+  useEffect(() => {
+    if (resendSeconds <= 0) return;
+    const timer = setTimeout(() => setResendSeconds(resendSeconds - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [resendSeconds]);
 
   // Forgot password
   const [otpEmail, setOtpEmail] = useState('');
@@ -75,6 +84,35 @@ export default function Auth() {
     setInfoMessage('');
   };
 
+  const signupFields = { username: username.trim(), email: email.trim(), password, confirmPassword };
+
+  const requestSignupCode = async () => {
+    const challenge = await register(signupFields);
+    setOtpEmail(challenge.email);
+    setResendSeconds(challenge.resend_after);
+    setSignupCode('');
+    setStep('verify-signup');
+  };
+
+  const handleSignupCode = async (resend: boolean) => {
+    setIsSubmitting(true);
+    clearErrors();
+    try {
+      if (resend) {
+        await requestSignupCode();
+        setInfoMessage('Check your inbox for the latest code.');
+      } else {
+        const response = await verifyRegistration(signupFields, signupCode);
+        setAuth(response);
+        router.replace('/home');
+      }
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'Unable to verify your email.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   const handleAuth = async () => {
     if (!email.trim() || !password || (!isLogin && (!username.trim() || !confirmPassword))) {
       setErrorMessage('Please fill in all fields.');
@@ -90,14 +128,7 @@ export default function Auth() {
       clearErrors();
 
       if (!isLogin) {
-        const authResponse = await register({
-          username: username.trim(),
-          email: email.trim(),
-          password,
-          confirmPassword,
-        });
-        setAuth(authResponse);
-        router.replace('/home');
+        await requestSignupCode();
         return;
       }
 
@@ -168,6 +199,42 @@ export default function Auth() {
       setErrorMessage('Failed to resend code.');
     }
   };
+
+  if (step === 'verify-signup') {
+    return (
+      <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        <View style={styles.formContainer}>
+          <Text style={styles.title}>Verify your email</Text>
+          <Text style={styles.subtitle}>Enter the 6-digit code sent to <Text style={styles.emailHighlight}>{otpEmail}</Text>. It expires in 10 minutes.</Text>
+          <TextInput
+            style={[styles.input, styles.otpInput]}
+            accessibilityLabel="Email verification code"
+            placeholder="000000"
+            keyboardType="number-pad"
+            autoComplete="one-time-code"
+            textAlign="center"
+            maxLength={6}
+            value={signupCode}
+            onChangeText={value => { setSignupCode(value.replace(/[^0-9]/g, '')); clearErrors(); }}
+          />
+          {!!errorMessage && <Text style={styles.errorText}>{errorMessage}</Text>}
+          {!!infoMessage && <Text style={styles.infoText}>{infoMessage}</Text>}
+          <TouchableOpacity
+            style={[styles.button, (isSubmitting || signupCode.length !== 6) && styles.buttonDisabled]}
+            disabled={isSubmitting || signupCode.length !== 6}
+            onPress={() => handleSignupCode(false)}>
+            <Text style={styles.buttonText}>Verify and sign in</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.backLink} disabled={isSubmitting || resendSeconds > 0} onPress={() => handleSignupCode(true)}>
+            <Text style={styles.linkText}>{resendSeconds > 0 ? `Resend in ${resendSeconds}s` : 'Resend code'}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.backLink} disabled={isSubmitting} onPress={() => { clearErrors(); setStep('credentials'); }}>
+            <Text style={styles.linkText}>Edit registration details</Text>
+          </TouchableOpacity>
+        </View>
+      </KeyboardAvoidingView>
+    );
+  }
 
   // ── Forgot password: enter email ─────────────────────────────────────────────
   if (step === 'forgot-email') {

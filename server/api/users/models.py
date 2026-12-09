@@ -1,5 +1,4 @@
-import random
-import string
+import secrets
 from datetime import timedelta
 
 from django.contrib.auth.models import AbstractUser
@@ -33,5 +32,12 @@ class OTPCode(models.Model):
     @classmethod
     def generate_for(cls, email, purpose):
         cls.objects.filter(email=email, purpose=purpose, is_used=False).delete()
-        code = ''.join(random.choices(string.digits, k=6))
+        code = f'{secrets.randbelow(1_000_000):06d}'
         return cls.objects.create(email=email, code=code, purpose=purpose)
+
+
+class RegistrationCode(models.Model):
+    email = models.EmailField(primary_key=True)
+    digest = models.CharField(max_length=64)
+    sent_at = models.DateTimeField()
+    attempts_left = models.PositiveSmallIntegerField(default=5)

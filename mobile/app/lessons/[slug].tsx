@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -14,6 +14,7 @@ import { useAuth } from '../../context/auth-context';
 import { getLesson, createAttempt, getMyAttempts, Lesson, Exercise } from '../../lib/auth-api';
 import { palette } from '../../constants/colors';
 import { ScreenBackButton } from '../../components/screen-back-button';
+import { normalizeSignText } from '../../features/exercise/format';
 
 function shuffleExercises(exercises: Exercise[]) {
   const shuffled = [...exercises];
@@ -24,30 +25,6 @@ function shuffleExercises(exercises: Exercise[]) {
   }
 
   return shuffled;
-}
-
-function buildMixedExerciseOrder(exercises: Exercise[]) {
-  const ordered = [...exercises].sort((a, b) => a.order - b.order);
-  const practiceExercises = ordered.filter((exercise) => exercise.exercise_type !== 'quiz');
-  const quizExercises = shuffleExercises(
-    ordered.filter((exercise) => exercise.exercise_type === 'quiz')
-  );
-
-  if (practiceExercises.length > 0 && quizExercises.length > 1) {
-    const lastPracticeSign = practiceExercises[practiceExercises.length - 1].expected_sign;
-
-    if (quizExercises[0].expected_sign === lastPracticeSign) {
-      const swapIndex = quizExercises.findIndex(
-        (exercise, index) => index > 0 && exercise.expected_sign !== lastPracticeSign
-      );
-
-      if (swapIndex !== -1) {
-        [quizExercises[0], quizExercises[swapIndex]] = [quizExercises[swapIndex], quizExercises[0]];
-      }
-    }
-  }
-
-  return [...practiceExercises, ...quizExercises];
 }
 
 export default function LessonDetail() {
@@ -70,7 +47,7 @@ export default function LessonDetail() {
           setError(null);
           const [lesson, attempts] = await Promise.all([getLesson(slug), getMyAttempts()]);
           setLesson(lesson);
-          const exs = buildMixedExerciseOrder(lesson.exercises || []);
+          const exs = shuffleExercises(lesson.exercises || []);
           setExercises(exs);
           const exerciseIds = new Set(exs.map(e => e.id));
           const completed = new Set(
@@ -78,7 +55,7 @@ export default function LessonDetail() {
               .filter(a =>
                 exerciseIds.has(a.exercise.id) &&
                 a.status === 'completed' &&
-                (a.score ?? a.accuracy_score ?? 0) >= (a.exercise.passing_score ?? 70)
+                normalizeSignText(a.detected_sign) === normalizeSignText(a.exercise.expected_sign)
               )
               .map(a => a.exercise.id)
           );
@@ -98,8 +75,7 @@ export default function LessonDetail() {
     if (!auth) return;
     try {
       const attempt = await createAttempt(exercise.id);
-      const maxOrder = Math.max(...exercises.map(e => e.order));
-      const isLast = exercise.order === maxOrder;
+      const isLast = exercise.id === exercises[exercises.length - 1]?.id;
       router.push({ pathname: `/exercise/${attempt.id}`, params: { isLastExercise: isLast ? '1' : '0' } });
     } catch (err) {
       Alert.alert('Error', err instanceof Error ? err.message : 'Failed to start exercise');
@@ -192,7 +168,7 @@ export default function LessonDetail() {
           <Text style={styles.difficulty}>{lesson.difficulty}</Text>
           <Text style={styles.duration}>{lesson.estimated_duration_minutes} minutes</Text>
         </View>
-        <Text style={styles.challengeNote}>Practice comes first, then the guessing exercises are mixed up.</Text>
+        <Text style={styles.challengeNote}>Practice and guessing exercises are shuffled for each lesson session.</Text>
         <TouchableOpacity style={styles.startLessonButton} onPress={handleStartLesson}>
           <Text style={styles.startLessonText}>Start Lesson</Text>
         </TouchableOpacity>

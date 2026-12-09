@@ -107,7 +107,7 @@ def _verify_with_classifier(video_file, expected_sign: str, lesson_id: int | Non
         )
         feedback_items = ["No landmarks detected - try again with better lighting and positioning."]
     elif is_correct:
-        coach_summary = f"Nice work! The model recognized '{detected_sign}' with {confidence:.0f}% confidence."
+        coach_summary = f"Nice work! The model recognized '{detected_sign}'."
         feedback_items = []
     else:
         coach_summary = (
@@ -118,12 +118,6 @@ def _verify_with_classifier(video_file, expected_sign: str, lesson_id: int | Non
             f"Expected: {expected_sign}",
             f"Detected: {detected_sign}",
         ]
-        if prediction.candidates:
-            top_candidates = ", ".join(
-                f"{candidate.sign} ({round(candidate.score * 100, 0):.0f}%)"
-                for candidate in prediction.candidates[:3]
-            )
-            feedback_items.append(f"Top predictions: {top_candidates}")
 
     return {
         "exercise": expected_sign,

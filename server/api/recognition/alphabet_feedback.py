@@ -445,7 +445,7 @@ def build_alphabet_response(prediction, expected_letter=None):
         if is_correct:
             coach_summary = (
                 f'This looks like a solid "{expected_letter.upper()}" handshape. '
-                f'The letter pattern matches with {confidence:.0f}% confidence.'
+                "The letter pattern matches."
             )
         elif predicted_letter:
             coach_summary = (
@@ -460,9 +460,7 @@ def build_alphabet_response(prediction, expected_letter=None):
         if measurements.get("summary") == "ok":
             feedback_items = build_alphabet_feedback(expected_letter, measurements)
     elif predicted_letter:
-        coach_summary = (
-            f'The handshape looks closest to "{predicted_letter.upper()}" with {confidence:.0f}% confidence.'
-        )
+        coach_summary = f'The handshape looks closest to "{predicted_letter.upper()}".'
 
     if prediction["analysis"].get("summary") == "reference_handshape" and is_correct is not False:
         coach_summary = f'The handshape matches the reference for "{predicted_letter.upper()}".'

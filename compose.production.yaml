@@ -1,0 +1,45 @@
+services:
+  backend:
+    build: .
+    restart: unless-stopped
+    environment:
+      DJANGO_SETTINGS_MODULE: mimical.production
+      MIMICAL_HOST: ${MIMICAL_HOST:?Set the public hostname}
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Set a private Django secret key}
+      EMAIL_HOST: ${EMAIL_HOST:?Set the SMTP host}
+      EMAIL_PORT: ${EMAIL_PORT:-587}
+      EMAIL_USE_TLS: ${EMAIL_USE_TLS:-True}
+      EMAIL_HOST_USER: ${EMAIL_HOST_USER:?Set the SMTP username}
+      EMAIL_HOST_PASSWORD: ${EMAIL_HOST_PASSWORD:?Set the SMTP credential}
+      DEFAULT_FROM_EMAIL: ${DEFAULT_FROM_EMAIL:?Set the verified sender}
+    command:
+      - sh
+      - -ec
+      - |
+        python manage.py migrate --noinput
+        python manage.py collectstatic --noinput
+        exec gunicorn mimical.wsgi:application --bind 0.0.0.0:8000 --workers 1 --threads 2 --timeout 120
+    volumes:
+      - accounts:/var/lib/mimical
+      - static:/var/www/static
+
+  web:
+    build:
+      context: .
+      dockerfile: deploy/Web.Dockerfile
+    depends_on:
+      - backend
+    restart: unless-stopped
+    environment:
+      MIMICAL_HOST: ${MIMICAL_HOST:?Set the public hostname}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - certificates:/data
+      - static:/var/www/static:ro
+
+volumes:
+  accounts:
+  certificates:
+  static:

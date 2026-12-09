@@ -143,13 +143,21 @@ export function login(payload: AuthPayload): Promise<AuthResponse> {
   });
 }
 
-export function register(payload: AuthPayload) {
-  return request<AuthResponse>('/register/', {
+function registrationFields(payload: AuthPayload) {
+  return {
     username: payload.username ?? '',
     email: payload.email,
     password: payload.password,
     password2: payload.confirmPassword ?? '',
-  });
+  };
+}
+
+export function register(payload: AuthPayload) {
+  return request<{ email: string; resend_after: number }>('/register/', registrationFields(payload));
+}
+
+export function verifyRegistration(payload: AuthPayload, code: string) {
+  return request<AuthResponse>('/register/verify/', { ...registrationFields(payload), code });
 }
 
 export function forgotPassword(email: string): Promise<{ detail: string }> {

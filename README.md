@@ -38,7 +38,7 @@ npm ci --legacy-peer-deps
 npm start
 ```
 
-On a phone, use the same network as the server. Expo normally detects the development host. To override it, copy mobile/.env.example to mobile/.env, replace YOUR_LOCAL_IP with the computer’s LAN address and restart Expo. The URL ends in /api/auth. Register a fresh account. Password reset codes go to the server terminal by default.
+On a phone, use the same network as the server. Expo normally detects the development host. To override it, copy mobile/.env.example to mobile/.env, replace YOUR_LOCAL_IP with the computer’s LAN address and restart Expo. The URL ends in /api/auth. Register a fresh account. Registration and password reset codes use Gmail SMTP with mimical.studio.team@gmail.com as the default sender. Set EMAIL_HOST_PASSWORD to a valid app password for the sending account in server/api/.env. For terminal-only development, explicitly set EMAIL_BACKEND=django.core.mail.backends.console.EmailBackend.
 
 ## Run the backend in Docker
 
@@ -68,6 +68,10 @@ The image includes the recognition model assets under `server/data` and
 `server/model_cache` (about 550 MB before dependencies). This Compose setup is
 for local development only; the Django settings are not hardened for production.
 
+Lesson cards follow a fixed curriculum order. Practice and quiz exercises are shuffled together when a lesson loads, and the session follows that order. Practice results show
+whether the target sign was recognized rather than numeric scores or confidence
+percentages.
+
 ## How practice feedback works
 
 **Alphabet practice.** All 26 letters have a camera exercise. The app sends the
@@ -90,6 +94,10 @@ detected sign earns zero accuracy credit. Signs outside the reference
 vocabulary can use the cached [WLASL classifier](https://huggingface.co/sharonn18/tgcn-wlasl).
 Run `python manage.py seed` after migrating an existing local setup to add
 the remaining alphabet exercises in new positions.
+
+## Publish the web app
+
+See the [HTTPS deployment guide](deploy/README.md) to serve the Expo web app and Django API together on a single Docker host.
 
 ## Checking a change
 
