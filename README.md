@@ -40,6 +40,34 @@ npm start
 
 On a phone, use the same network as the server. Expo normally detects the development host. To override it, copy mobile/.env.example to mobile/.env, replace YOUR_LOCAL_IP with the computer’s LAN address and restart Expo. The URL ends in /api/auth. Register a fresh account. Password reset codes go to the server terminal by default.
 
+## Run the backend in Docker
+
+Docker Compose can run the Django development server while Expo stays on the host
+machine. This keeps camera access working in Expo Go and lets the phone reach
+the backend over your LAN.
+
+```sh
+docker compose up --build
+```
+
+In another terminal, seed the initial lessons and exercises once:
+
+```sh
+docker compose exec backend python manage.py seed
+```
+
+The API is available at `http://localhost:8000/api/auth` on the computer. For a
+physical phone, copy `mobile/.env.example` to `mobile/.env`, set
+`EXPO_PUBLIC_API_BASE_URL` to `http://<COMPUTER_LAN_IP>:8000/api/auth`, then
+start Expo from `mobile` with `npm start`. Keep the phone and computer on the
+same trusted network. The backend source and SQLite database are mounted from
+`server/api`, so code changes reload and local data remains after stopping the
+containers. Stop the service with `docker compose down`.
+
+The image includes the recognition model assets under `server/data` and
+`server/model_cache` (about 550 MB before dependencies). This Compose setup is
+for local development only; the Django settings are not hardened for production.
+
 ## How practice feedback works
 
 **Alphabet practice.** All 26 letters have a camera exercise. The app sends the
