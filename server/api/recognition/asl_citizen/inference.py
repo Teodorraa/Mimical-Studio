@@ -28,14 +28,21 @@ def _load_checkpoint():
     return model.eval(), labels
 
 
-def _clip_tensor(capture):
+def _clip_tensor(capture, signing_window=None):
     # Follow the released evaluation sampler, using deterministic end padding.
     count = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
+    window_start = 0
+    if signing_window:
+        window_start, end = signing_window
+        count = end - window_start
     stride = 3 if count >= 160 else 2 if count >= 96 else 1
     start = int(np.clip((count - 64 * stride) // 2, 0, {1: 64, 2: 96, 3: 160}[stride]))
     images = []
-    capture.set(cv2.CAP_PROP_POS_FRAMES, start)
-    for offset in range(64 * stride):
+    capture.set(cv2.CAP_PROP_POS_FRAMES, window_start + start)
+    read_count = 64 * stride
+    if signing_window:
+        read_count = min(read_count, count - start)
+    for offset in range(read_count):
         success, bgr = capture.read()
         if not success:
             break
@@ -72,10 +79,10 @@ def predict_video(source):
 
 
 @torch.inference_mode()
-def _word_features(source):
+def _word_features(source, signing_window=None):
     model, _ = _load_checkpoint()
     with open_video_capture(source) as capture:
-        clip = _clip_tensor(capture)
+        clip = _clip_tensor(capture, signing_window)
     return model.extract_features(clip)
 
 
@@ -102,6 +109,17 @@ def _example_scores(feature, fitted, classes):
     similarities = vectors @ query
     nearest = np.array([similarities[labels == label].max(initial=-1.0) for label in classes])
     return query @ weights + 0.5 * nearest, nearest
+
+
+def _gloss_indices(classes, glosses):
+    by_label = {}
+    for index, gloss in enumerate(glosses):
+        label = re.sub(r"[\s_-]|\d+$", "", gloss.lower())
+        # The curriculum calls ASL Citizen's FINISH gloss "finished".
+        if label == "finish":
+            label = "finished"
+        by_label.setdefault(label, []).append(index)
+    return [by_label.get(label.replace("_", ""), []) for label in classes]
 
 
 @lru_cache(maxsize=1)
@@ -140,9 +158,7 @@ def _word_examples(path, modified):
         detail_model = _fit_examples(np.stack(articulation), np.array(articulation_labels), classes) if articulation else None
         face_model = _fit_examples(np.stack(face_hands), np.array(face_labels), classes) if face_hands else None
     _, glosses = _load_checkpoint()
-    normalized = [re.sub(r"[\s_-]|\d+$", "", gloss.lower()) for gloss in glosses]
-    gloss_indices = [[i for i, gloss in enumerate(normalized) if gloss == label.replace("_", "")]
-                     for label in classes]
+    gloss_indices = _gloss_indices(classes, glosses)
     return classes, appearance, pose, gloss_indices, detail_model, face_model
 
 
@@ -150,7 +166,7 @@ def _word_examples(path, modified):
 def rank_word_examples(source, path, sequence):
     classes, appearance, pose, gloss_indices, detail_model, face_model = _word_examples(path, path.stat().st_mtime_ns)
     model, _ = _load_checkpoint()
-    features = _word_features(source)
+    features = _word_features(source, sequence.get("signing_window"))
     scores, nearest = _example_scores(features.mean(dim=(2, 3, 4))[0].numpy(), appearance, classes)
 
     # Gloss variants share a vocabulary label. Unmapped words use exemplar evidence alone.

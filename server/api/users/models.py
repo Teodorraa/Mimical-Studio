@@ -1,9 +1,13 @@
 import secrets
 from datetime import timedelta
+from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import AbstractUser
 from django.db import models
 from django.utils import timezone
+
+
+PRACTICE_TIME_ZONE = ZoneInfo("Europe/Sofia")
 
 
 class User(AbstractUser):
@@ -11,6 +15,15 @@ class User(AbstractUser):
     streak = models.PositiveIntegerField(default=0)
     last_activity_date = models.DateField(null=True, blank=True)
     avatar_url = models.URLField(blank=True)
+
+    def streak_on(self, day):
+        if self.last_activity_date in (day, day - timedelta(days=1)):
+            return self.streak
+        return 0
+
+    @property
+    def current_streak(self):
+        return self.streak_on(timezone.localdate(timezone=PRACTICE_TIME_ZONE))
 
     def __str__(self):
         return self.username

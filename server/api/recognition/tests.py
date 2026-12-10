@@ -729,6 +729,68 @@ class CurriculumRecognitionTests(APITestCase):
             still = {**seq, "frames": [seq["frames"][10]] * 30}
             self.assertEqual(_rank_motion_letters(still), [])
 
+    def test_motion_letters_with_long_holds_keep_the_full_stroke(self):
+        from .compare import _rank_motion_letters, load_template
+        from .mediapipe_utils import _signing_bounds
+
+        for letter in "jz":
+            with self.subTest(letter=letter):
+                frames = load_template(letter)["frames"]
+                padded = [frames[0]] * 90 + frames + [frames[-1]] * 90
+                start, stop = _signing_bounds(padded)
+                self.assertGreater(start, 0)
+                self.assertLess(stop, len(padded))
+                ranked = _rank_motion_letters({"frames": padded[start:stop], "usable_frame_count": len(padded)})
+                self.assertEqual(ranked[0]["sign"], letter)
+                self.assertGreaterEqual(ranked[0]["score"], 70)
+
+    def test_sibling_prediction_uses_initial_thumb_placement(self):
+        from .compare import compare_video_to_template, load_template
+        from .family_signs import sibling_placement
+
+        for actual, other in (("sister", "brother"), ("brother", "sister")):
+            sequence = load_template(actual)
+            with (
+                self.subTest(actual=actual),
+                patch.dict(os.environ, {"ASL_USE_WORD_EXAMPLES": "0"}),
+                patch("recognition.compare.extract_landmark_sequence_from_video", return_value=sequence),
+                patch("recognition.compare.rank_recorded_templates", return_value=[{"sign": other, "score": 65}]),
+            ):
+                result = compare_video_to_template(BytesIO(), other)
+                self.assertEqual(result["detected_sign"], actual)
+                self.assertFalse(result["correct"])
+                untracked = [dict(frame, face_tracked=False) for frame in sequence["frames"]]
+                self.assertIsNone(sibling_placement({**sequence, "frames": untracked}))
+
+    def test_white_requires_a_transition_and_corrects_a_chest_sign_mixup(self):
+        from .compare import compare_video_to_template, load_template
+        from .white_sign import white_gesture
+
+        white = load_template("white")
+        self.assertIs(white_gesture(white), True)
+        for index in (4, 17):
+            still = {**white, "frames": [white["frames"][index]] * 30}
+            self.assertIsNone(white_gesture(still))
+        self.assertIsNone(white_gesture({**white, "usable_frame_count": 3}))
+        for label in ("please", "sorry", "finished", "more"):
+            self.assertIsNot(white_gesture(load_template(label)), True)
+
+        with (
+            patch.dict(os.environ, {"ASL_USE_WORD_EXAMPLES": "0"}),
+            patch("recognition.compare.extract_landmark_sequence_from_video", return_value=white),
+            patch("recognition.compare.rank_recorded_templates",
+                  return_value=[{"sign": "sorry", "score": 65}]),
+        ):
+            for prompt in ("white", "sorry"):
+                result = compare_video_to_template(BytesIO(), prompt)
+                self.assertEqual(result["detected_sign"], "white")
+                self.assertEqual(result["correct"], prompt == "white")
+
+    def test_finished_uses_the_finish_gloss_in_word_ranking(self):
+        from .asl_citizen.inference import _gloss_indices
+        self.assertEqual(_gloss_indices(["finished", "wait", "sad"], ["WAIT", "FINISH", "SAD"]),
+                         [[1], [0], [2]])
+
     def test_word_can_match_another_signers_form(self):
         import json
         from tempfile import TemporaryDirectory

@@ -12,6 +12,7 @@ import {
 import Svg, { Path } from 'react-native-svg';
 import { Stack, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { usePracticeStreak } from '../lib/use-practice-streak';
 import { useAuth } from '../context/auth-context';
 import { palette } from '../constants/colors';
 
@@ -41,6 +42,7 @@ function FlameIcon({ streak }: { streak: number }) {
 export default function Alphabet() {
   const router = useRouter();
   const { auth, logout } = useAuth();
+  const streak = usePracticeStreak(auth);
 
   const floatAnim = useRef(new Animated.Value(0)).current;
   useEffect(() => {
@@ -80,9 +82,9 @@ export default function Alphabet() {
               <Text style={styles.xpLabel}>XP</Text>
             </View>
             <View style={styles.streakBubble}>
-              <FlameIcon streak={auth?.user.streak ?? 0} />
-              <Text style={[styles.streakNumber, { color: streakColor(auth?.user.streak ?? 0) }]}>
-                {auth?.user.streak ?? 0}
+              <FlameIcon streak={streak} />
+              <Text style={[styles.streakNumber, { color: streakColor(streak) }]}>
+                {streak}
               </Text>
             </View>
             <TouchableOpacity style={styles.logoutButton} onPress={() => { logout(); router.replace('/'); }}>

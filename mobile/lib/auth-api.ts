@@ -51,6 +51,11 @@ function resolveApiBaseUrl() {
 export const API_BASE_URL = resolveApiBaseUrl();
 const API_ROOT_URL = API_BASE_URL.replace(/\/auth\/?$/, '');
 
+export function getReferenceVideoUrl(sign: string) {
+  const name = sign.trim().toLowerCase().replace(/[ -]/g, '_');
+  return `${API_ROOT_URL}/reference-videos/${encodeURIComponent(name)}.mp4`;
+}
+
 function getNetworkErrorMessage() {
   return `Unable to reach the API at ${API_BASE_URL}. On a physical phone, make sure the backend is running on your laptop with: python manage.py runserver 0.0.0.0:8000`;
 }
@@ -135,6 +140,14 @@ export type AuthResponse = {
     avatar_url: string;
   };
 };
+
+export async function getStreakStatus(token: string): Promise<{ streak: number; refresh_after_seconds?: number }> {
+  const response = await fetchWithNetworkHint(`${API_BASE_URL}/me/streak/`, {
+    headers: { Authorization: `Token ${token}` },
+  });
+  if (!response.ok) throw new Error('Failed to load streak');
+  return response.json();
+}
 
 export function login(payload: AuthPayload): Promise<AuthResponse> {
   return request<AuthResponse>('/login/', {

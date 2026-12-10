@@ -17,7 +17,7 @@ from rest_framework.authtoken.models import Token
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import OTPCode, RegistrationCode, User
+from .models import PRACTICE_TIME_ZONE, OTPCode, RegistrationCode, User
 from .serializers import LeaderboardSerializer, LoginSerializer, RegisterSerializer, UserProfileSerializer
 
 
@@ -176,23 +176,14 @@ class LeaderboardView(APIView):
 class StreakStatusView(APIView):
     def get(self, request):
         user = request.user
-        today = timezone.now().date()
+        now = timezone.localtime(timezone=PRACTICE_TIME_ZONE)
+        today = now.date()
+        streak = user.streak_on(today)
         practiced_today = user.last_activity_date == today
-
-        import zoneinfo
-        local_now = timezone.now().astimezone(zoneinfo.ZoneInfo('Europe/Sofia'))
-        after_8pm = local_now.hour >= 20
-
-        if user.last_activity_date is None:
-            at_risk = False
-        elif practiced_today:
-            at_risk = False
-        else:
-            days_since = (today - user.last_activity_date).days
-            at_risk = days_since == 1 and after_8pm
-
+        midnight = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
         return Response({
-            'streak': user.streak,
+            'streak': streak,
             'practiced_today': practiced_today,
-            'at_risk': at_risk,
+            'at_risk': bool(streak and not practiced_today and now.hour >= 20),
+            'refresh_after_seconds': math.ceil(midnight.timestamp() - now.timestamp()),
         })

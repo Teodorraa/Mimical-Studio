@@ -1,4 +1,5 @@
 from django.urls import path
+from .reference_videos import reference_video
 from .views import (
     LessonListView, LessonDetailView,
     AttemptCreateView, AttemptUpdateView, AttemptDetailView,
@@ -6,6 +7,7 @@ from .views import (
 )
 
 urlpatterns = [
+    path("reference-videos/<slug:sign>.mp4", reference_video, name="reference-video"),
     path('lessons/', LessonListView.as_view(), name='lesson-list'),
     path('lessons/<slug:slug>/', LessonDetailView.as_view(), name='lesson-detail'),
     path('attempts/', AttemptCreateView.as_view(), name='attempt-create'),

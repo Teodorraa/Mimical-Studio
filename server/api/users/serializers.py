@@ -57,6 +57,8 @@ class LoginSerializer(serializers.Serializer):
 
 
 class UserProfileSerializer(serializers.ModelSerializer):
+    streak = serializers.IntegerField(source="current_streak", read_only=True)
+
     class Meta:
         model = User
         fields = ('id', 'username', 'email', 'xp', 'streak', 'last_activity_date', 'avatar_url', 'date_joined')
@@ -64,6 +66,8 @@ class UserProfileSerializer(serializers.ModelSerializer):
 
 
 class LeaderboardSerializer(serializers.ModelSerializer):
+    streak = serializers.IntegerField(source="current_streak", read_only=True)
+
     username = serializers.SerializerMethodField()
 
     class Meta:

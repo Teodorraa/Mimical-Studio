@@ -42,3 +42,31 @@ def recognize_parent_sign(sequence):
     if hits < max(5, 0.23 * len(frames)) or hits < 3 * other_hits:
         return None
     return sign
+
+
+def sibling_placement(sequence):
+    """Resolve a sibling prediction from sustained thumb contact before the hands meet."""
+    frames = sequence["frames"]
+    if sequence["usable_frame_count"] < 8 or not any("secondary_hand_landmarks" in f for f in frames):
+        return None
+    votes = []
+    for frame in frames[:len(frames) // 2]:
+        anchors = frame["anchors"]
+        forehead, chin = (np.asarray(anchors[key]) for key in ("forehead", "chin"))
+        if frame.get("face_tracked") is False or (
+            frame.get("face_tracked") is None and abs(chin[2] - forehead[2]) < 1e-6
+        ):
+            continue
+        height = np.linalg.norm(chin[:2] - forehead[:2])
+        if height < 0.04:
+            continue
+        thumb = np.asarray(frame["hand_landmarks"][4][:2])
+        for label, anchor in (("sister", chin), ("brother", forehead)):
+            if np.linalg.norm(thumb - anchor[:2]) < 0.45 * height:
+                votes.append(label)
+                break
+    for label in ("sister", "brother"):
+        hits = votes.count(label)
+        if hits >= 3 and hits >= 3 * (len(votes) - hits):
+            return label
+    return None

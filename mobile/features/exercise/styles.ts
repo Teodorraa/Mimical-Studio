@@ -135,12 +135,6 @@ export const styles = StyleSheet.create({
     height: 268,
     backgroundColor: '#000',
   },
-  signAslWebView: {
-    width: '100%',
-    height: 520,
-    marginTop: -110,
-    backgroundColor: '#000',
-  },
   videoPreviewHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -233,6 +227,13 @@ export const styles = StyleSheet.create({
     color: palette.text,
   },
 
+  demoCard: { backgroundColor: '#E5EBEF', borderWidth: 1, borderColor: '#BBC9D3', borderRadius: 20, overflow: 'hidden' },
+  demoToggle: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 12, gap: 12 },
+  demoPressed: { backgroundColor: '#D5E0E7' },
+  demoPlay: { width: 40, height: 40, borderRadius: 20, backgroundColor: palette.text, alignItems: 'center', justifyContent: 'center' },
+  demoLabel: { flex: 1, gap: 2 },
+  demoTitle: { fontSize: 16, fontWeight: '700', color: palette.text },
+  demoSign: { fontSize: 13, color: '#475D70' },
   resultActions: { flexDirection: 'row', gap: 12 },
   retryBtn: {
     flex: 1,

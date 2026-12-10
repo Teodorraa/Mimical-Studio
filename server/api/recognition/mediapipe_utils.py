@@ -149,16 +149,22 @@ class HolisticSequenceExtractor:
         if self._face_detector is not None:
             self._face_detector.close()
 
-    def extract_from_frames(self, frames: list[np.ndarray], target_frames: int = DEFAULT_TARGET_FRAME_COUNT) -> dict:
+    def extract_from_frames(
+        self, frames: list[np.ndarray], target_frames: int | None = DEFAULT_TARGET_FRAME_COUNT,
+        *, trim_holds: bool = False,
+    ) -> dict:
         detected_frames: list[dict] = []
         detected_count = 0
         secondary_detected_count = 0
         current_side = None
 
-        for frame in frames:
+        tracked_indices = []
+        signing_window = None
+        for index, frame in enumerate(frames):
             results = self._detect_frame(frame)
             frame_record = self._build_frame_record(results, current_side)
             if frame_record is not None:
+                tracked_indices.append(index)
                 detected_frames.append(frame_record)
                 current_side = frame_record["handedness"]
                 detected_count += 1
@@ -167,12 +173,18 @@ class HolisticSequenceExtractor:
 
         if detected_frames:
             detected_frames = _fill_missing_anchor_values(detected_frames)
-            resampled_frames = _resample_frame_records(detected_frames, target_frames)
+            if trim_holds:
+                start, stop = _signing_bounds(detected_frames)
+                signing_window = (tracked_indices[start], tracked_indices[stop - 1] + 1)
+                detected_frames = detected_frames[start:stop]
+            resampled_frames = (_resample_frame_records(detected_frames, target_frames)
+                                if target_frames is not None else detected_frames)
         else:
             resampled_frames = []
 
         handedness = _dominant_handedness(detected_frames)
         return {
+            **({"signing_window": signing_window} if signing_window else {}),
             "sequence_version": 1,
             "frame_count_original": len(frames),
             "usable_frame_count": detected_count,
@@ -259,11 +271,40 @@ class HolisticSequenceExtractor:
         return frame_record
 
 
-def extract_landmark_sequence_from_video(video_source, target_frames: int = DEFAULT_TARGET_FRAME_COUNT) -> dict:
+def _signing_bounds(frames):
+    """Exclude sustained holds at the clip edges before sampling the movement."""
+    count = len(frames)
+    if count < 16:
+        return 0, count
+    tips = [0, 4, 8, 12, 16, 20]
+    positions = np.asarray([
+        (np.asarray(frame["hand_landmarks"])[tips, :2] - frame["anchors"]["shoulder_center"][:2])
+        for frame in frames
+    ])
+    scale = np.median([frame["palm_size"] for frame in frames])
+
+    # Require several fingertips to leave the resting pose, ignoring tracker jitter.
+    def leading_hold(points):
+        rest = np.median(points[:3], axis=0)
+        displacement = np.linalg.norm(points - rest, axis=2)
+        moved = np.median(displacement, axis=1) > 0.30 * scale
+        indices = np.flatnonzero(moved[:-1] & moved[1:])
+        if indices.size and indices[0] >= 8:
+            return int(indices[0]) - 3
+        return 0
+
+    start = leading_hold(positions)
+    stop = count - leading_hold(positions[::-1])
+    return (start, stop) if stop - start >= 8 else (0, count)
+
+
+def extract_landmark_sequence_from_video(
+    video_source, target_frames: int | None = DEFAULT_TARGET_FRAME_COUNT, *, trim_holds: bool = False,
+) -> dict:
     frames = extract_video_frames(video_source)
     extractor = HolisticSequenceExtractor()
     try:
-        return extractor.extract_from_frames(frames, target_frames=target_frames)
+        return extractor.extract_from_frames(frames, target_frames=target_frames, trim_holds=trim_holds)
     finally:
         extractor.close()
 

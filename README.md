@@ -140,9 +140,9 @@ from `server/api` using the [training data format](https://github.com/harshittt1
 
 The local video recognizer combines ASL Citizen I3D appearance features with
 a classifier trained on handshape, hand movement relative to the face and
-shoulders, and separation between hands. Its local bank contains 320 examples
-across 48 words and numbers, including 272 training clips from
-[WLASL](https://github.com/dxli94/WLASL). Hand tracking succeeded on 269 of
+shoulders, and separation between hands. Its local bank contains 326 examples
+across 48 words and numbers, including 278 training clips from
+[WLASL](https://github.com/dxli94/WLASL). Hand tracking succeeded on 275 of
 those training clips. For video frames where Holistic tracks a hand but misses the face, the backend
 can recover face landmarks with Google's standalone MediaPipe Face Landmarker.
 Install the [version 1 model](https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task)
@@ -157,7 +157,7 @@ can confirm an ambiguous first choice. A weak gallery guess is discarded when th
 model cannot distinguish the leading signs. To rebuild the
 bank, install I3D as described above, then run
 `python manage.py build_word_examples ../../training/word_examples.csv`
-from `server/api`. The checked-in manifest records the 320 example sources
+from `server/api`. The checked-in manifest records the 326 example sources
 and downloads the pinned WLASL clips during the build. A custom manifest
 can use the columns `sign,video` with local paths relative to the manifest
 or HTTPS URLs. Set

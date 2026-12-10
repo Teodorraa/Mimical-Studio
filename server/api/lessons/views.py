@@ -1,12 +1,14 @@
 from decimal import Decimal
 import logging
 import os
+from django.db import transaction
 from django.db.models import Case, Count, When
 from django.utils import timezone
 from rest_framework import generics, permissions, status, filters
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from users.models import PRACTICE_TIME_ZONE, User
 from .models import Lesson, Exercise, Attempt, UserLessonProgress
 from .serializers import (
     LessonListSerializer, LessonDetailSerializer,
@@ -97,6 +99,8 @@ class AttemptUpdateView(generics.UpdateAPIView):
         return Attempt.objects.filter(user=self.request.user)
 
     def perform_update(self, serializer):
+        if serializer.instance.status == Attempt.Status.COMPLETED:
+            return
         attempt = serializer.save()
 
         if attempt.status != Attempt.Status.COMPLETED:
@@ -126,26 +130,22 @@ class AttemptUpdateView(generics.UpdateAPIView):
 
         # Award XP and update streak only when the target sign was recognized.
         if is_correct:
-            user = self.request.user
+            user = self.stats_user
             user.xp += XP_PER_LESSON
-            today = timezone.now().date()
+            today = timezone.localdate(timezone=PRACTICE_TIME_ZONE)
             if user.last_activity_date != today:
-                if user.last_activity_date and (today - user.last_activity_date).days == 1:
-                    user.streak += 1
-                else:
-                    user.streak = 1
+                user.streak = user.streak_on(today) + 1
                 user.last_activity_date = today
-            user.save()
+            user.save(update_fields=['xp', 'streak', 'last_activity_date'])
 
+    @transaction.atomic
     def update(self, request, *args, **kwargs):
+        self.stats_user = User.objects.select_for_update().get(pk=request.user.pk)
         kwargs['partial'] = True
         response = super().update(request, *args, **kwargs)
-
-        attempt = self.get_object()
-        if attempt.status == Attempt.Status.COMPLETED:
-            response.data['total_xp'] = request.user.xp
-            response.data['streak'] = request.user.streak
-
+        if response.data['status'] == Attempt.Status.COMPLETED:
+            response.data['total_xp'] = self.stats_user.xp
+            response.data['streak'] = self.stats_user.current_streak
         return response
 
 

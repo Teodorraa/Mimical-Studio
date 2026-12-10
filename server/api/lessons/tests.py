@@ -1,3 +1,4 @@
+from datetime import datetime
 from unittest.mock import patch
 
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -39,6 +40,35 @@ class VerifySignApiTests(APITestCase):
             passing_score=70,
         )
         self.attempt = Attempt.objects.create(user=self.user, exercise=self.exercise)
+
+    def test_streak_uses_sofia_days_and_counts_a_saved_attempt_once(self):
+        def at(instant):
+            return patch("django.utils.timezone.now", return_value=datetime.fromisoformat(instant))
+
+        def complete(attempt, sign="hello"):
+            response = self.client.patch(f"/api/attempts/{attempt.pk}/",
+                                         {"status": "completed", "detected_sign": sign}, format="json")
+            self.assertEqual(response.status_code, 200)
+            return response.data
+
+        def new_attempt():
+            return Attempt.objects.create(user=self.user, exercise=self.exercise)
+
+        with at("2026-12-10T21:59:00+00:00"):  # 23:59 in Sofia
+            self.assertEqual(complete(self.attempt)["streak"], 1)
+        with at("2026-12-10T22:01:00+00:00"):
+            replay = complete(self.attempt)
+            self.assertEqual((replay["streak"], replay["total_xp"]), (1, 20))
+            self.assertFalse(self.client.get("/api/auth/me/streak/").data["practiced_today"])
+            self.assertEqual(complete(new_attempt(), "sorry")["streak"], 1)
+            self.assertEqual(complete(new_attempt())["streak"], 2)
+            self.assertEqual(complete(new_attempt())["streak"], 2)
+        with at("2026-12-12T19:00:00+00:00"):
+            self.assertTrue(self.client.get("/api/auth/me/streak/").data["at_risk"])
+        with at("2026-12-12T22:01:00+00:00"):
+            self.assertEqual(self.client.get("/api/auth/me/streak/").data["streak"], 0)
+            self.assertEqual(self.client.get("/api/auth/me/").data["streak"], 0)
+            self.assertEqual(complete(new_attempt())["streak"], 1)
 
     @patch("lessons.views.verify_sign")
     def test_verify_endpoint_returns_model_output(self, mock_verify_sign):
@@ -218,3 +248,20 @@ class VerifySignApiTests(APITestCase):
         self.assertTrue(
             UserLessonProgress.objects.get(user=self.user, lesson=self.lesson).is_completed
         )
+
+
+class QuizReferenceVideoTests(APITestCase):
+    def test_quiz_player_can_load_and_seek_in_bundled_video(self):
+        url = "/api/reference-videos/thank_you.mp4"
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "video/mp4")
+        clip = b"".join(response.streaming_content)
+        self.assertEqual(clip[4:8], b"ftyp")
+        partial = self.client.get(url, HTTP_RANGE="bytes=8-31")
+        self.assertEqual(partial.status_code, 206)
+        self.assertEqual(partial["Content-Range"], f"bytes 8-31/{len(clip)}")
+        self.assertEqual(partial.content, clip[8:32])
+        self.assertEqual(self.client.head(url)["Content-Length"], str(len(clip)))
+        self.assertEqual(self.client.get(url, HTTP_RANGE=f"bytes={len(clip)}-").status_code, 416)
+        self.assertEqual(self.client.get("/api/reference-videos/unknown.mp4").status_code, 404)

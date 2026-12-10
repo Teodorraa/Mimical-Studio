@@ -18,7 +18,8 @@ from django.conf import settings
 from .mediapipe_utils import DEFAULT_TARGET_FRAME_COUNT, extract_landmark_sequence_from_video, normalize_sign_name
 from .signasl_sources import get_signasl_vidref, get_signasl_widget_url
 
-from .family_signs import recognize_parent_sign
+from .white_sign import white_gesture
+from .family_signs import recognize_parent_sign, sibling_placement
 from .hand_shapes import CANONICAL_HAND_SHAPES
 from .sign_profiles import DEFAULT_BODY_ANCHORS, SYNTHETIC_TEMPLATE_SIGNS, TEMPLATE_PROFILES
 
@@ -541,10 +542,12 @@ def _word_forms(path, modified, sign):
 
 
 def compare_video_to_template(video_source, sign_name: str, *, passing_score: float = 70.0) -> dict:
-    user_sequence = extract_landmark_sequence_from_video(video_source, target_frames=DEFAULT_TARGET_FRAME_COUNT)
-    
-    template = load_template(sign_name)
     motion_letter = normalize_sign_name(sign_name) in {"j", "z"}
+    user_sequence = extract_landmark_sequence_from_video(
+        video_source, target_frames=None if motion_letter else DEFAULT_TARGET_FRAME_COUNT,
+        trim_holds=True,
+    )
+    template = load_template(sign_name)
     ranked = _rank_motion_letters(user_sequence) if motion_letter else rank_recorded_templates(user_sequence)
 
     method = "fingertip_stroke" if motion_letter else "landmark_sequence"
@@ -564,6 +567,21 @@ def compare_video_to_template(video_source, sign_name: str, *, passing_score: fl
             method = "i3d_word_pose"
         except (OSError, ValueError, RuntimeError, ImportError, KeyError, BadZipFile) as exc:
             logging.getLogger(__name__).warning("Video example comparison unavailable: %s", exc)
+    if len(sign_name) > 1 and (not ranked or (
+        ranked[0]["score"] < 90 and ranked[0]["sign"] in {"white", "sorry", "please"}
+    )):
+        gesture = white_gesture(user_sequence)
+        if gesture is True and (not ranked or ranked[0]["sign"] != "white"):
+            ranked = [{"sign": "white", "score": 0.0}]
+            method = "white_handshape_transition"
+        elif gesture is False and ranked and ranked[0]["sign"] == "white":
+            ranked = []
+            method = "white_handshape_transition"
+    if ranked and ranked[0]["sign"] in {"sister", "brother"}:
+        sibling = sibling_placement(user_sequence)
+        if sibling and sibling != ranked[0]["sign"]:
+            ranked = [{"sign": sibling, "score": 0.0}]
+            method = "sibling_thumb_placement"
     parent_signs = {"mother", "father"}
     if sign_name in parent_signs and (not ranked or (
         method == "i3d_word_pose" and ranked[0]["sign"] in parent_signs

@@ -30,7 +30,7 @@ import { palette } from '../../constants/colors';
 import { ScreenBackButton } from '../../components/screen-back-button';
 
 import { parseExerciseQueue, parseQueueIndex, normalizeSignText, formatSignText, isAlphabetDetectionError, getAlphabetDetectionWarning } from './format';
-import { ExerciseCard, SignAslVideo, FeedbackCard } from './ExerciseCards';
+import { ExerciseCard, SignAslVideo, PracticeDemo, FeedbackCard } from './ExerciseCards';
 import { styles } from './styles';
 
 type Phase = 'idle' | 'recording' | 'uploading' | 'results';
@@ -661,6 +661,7 @@ export default function Exercise() {
             <Text style={styles.resultTitle}>{completedCorrectly ? 'Correct!' : 'Not quite'}</Text>
           </View>
           {attempt.coach_summary && <FeedbackCard attempt={attempt} />}
+          {!isQuiz && <PracticeDemo key={attempt.id} sign={attempt.exercise?.expected_sign ?? ''} />}
           <TouchableOpacity style={styles.btn} onPress={() => router.back()}>
             <Text style={styles.btnText}>Back to Lesson</Text>
           </TouchableOpacity>
@@ -846,6 +847,7 @@ export default function Exercise() {
                 ) : null}
               </View>
 
+              <PracticeDemo key={attempt.id} sign={expectedSign} />
               <View style={styles.resultActions}>
                 <TouchableOpacity style={styles.retryBtn} onPress={retryAlphabetPhoto}>
                   <Text style={styles.retryBtnText}>Try Again</Text>
@@ -969,6 +971,7 @@ export default function Exercise() {
               </View>
             ) : null}
 
+            <PracticeDemo key={attempt.id} sign={attempt.exercise?.expected_sign ?? ''} />
             <View style={styles.resultActions}>
               <TouchableOpacity style={styles.retryBtn} onPress={retryRecording}>
                 <Text style={styles.retryBtnText}>Try Again</Text>
