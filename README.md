@@ -1,24 +1,30 @@
 # Mimical
 
-Mimical teaches beginner American Sign Language through short lessons, demonstrations and recorded practice. The Expo app handles the camera and exercise flow. Django manages accounts, progress and feedback. A fresh database seeds 11 lessons and 127 exercises.
+**Learn your first American Sign Language (ASL) signs with your phone camera.**
 
-## Project map
+Watch a demonstration, try the sign yourself, and get feedback on what the app saw. Mimical starts with fingerspelling and moves into everyday signs such as greetings, numbers, colors, and questions.
 
-| Directory | Contents |
-| --- | --- |
-| mobile/app | Expo Router entry points, account and lesson screens |
-| mobile/features/exercise | Practice screen, result cards, formatting and styles |
-| mobile/lib | API client and demonstration-video mapping |
-| server/api/users and lessons | Token authentication, password reset, curriculum, attempts and progression |
-| server/api/recognition | Hand detection, alphabet prediction, video comparison and coaching rules |
-| server/data | Inference-ready alphabet checkpoint and reference clips |
-| server/model_cache | Local MediaPipe and Hugging Face artifacts used by the recognition code |
-| server/training | Alphabet training script. Run with --help for dataset and output options |
-| docs | Original project presentation |
+A fresh database includes **11 lessons** and **127 exercises**, with camera practice for **all 26 letters**.
+
+[Run locally](#run-locally) · [Practice feedback](#practice-feedback) · [Recognition models](#recognition-models) · [Project map](#project-map)
+
+## What a lesson looks like
+
+1. **Watch.** Open **Greetings** and watch the demo for **HELLO**.
+2. **Practice.** Record yourself signing it. Mimical tells you if it recognized the sign and can offer a tip on handshape, position, or movement.
+3. **Check your recall.** In a quiz, watch a sign and type what it means. The app saves your progress and practice streak as you complete exercises.
+
+Lessons appear in a fixed order. Each session shuffles camera practice and quizzes together.
 
 ## Run locally
 
-The verified Python environment used Python 3.14 on Apple Silicon. From the project root, start Django in one terminal.
+Start one Django backend and then launch Expo in a second terminal. The native backend was verified with **Python 3.14 on Apple Silicon**. For Expo, use **Node.js 20.19.4 or newer**.
+
+### 1. Start Django
+
+From the repository root, choose either setup.
+
+**With Python**
 
 ```sh
 python3.14 -m venv .venv
@@ -30,7 +36,25 @@ python manage.py seed
 python manage.py runserver 0.0.0.0:8000
 ```
 
-In another terminal, start Expo with Node 20.19.4 or newer.
+On an existing local setup, rerun `python manage.py seed` after migrating to add the remaining alphabet exercises.
+
+**With Docker Compose**
+
+```sh
+docker compose up --build
+```
+
+After Django starts, seed the curriculum from a second terminal at the repository root.
+
+```sh
+docker compose exec backend python manage.py seed
+```
+
+Compose runs migrations on startup and mounts `server/api` so edits reload and SQLite data survives `docker compose down`. The development image includes reference clips and the model assets present in `server/data` and `server/model_cache` at build time. Expo runs on the host in both setups.
+
+### 2. Launch Expo
+
+Open a separate terminal at the repository root and start Expo.
 
 ```sh
 cd mobile
@@ -38,143 +62,120 @@ npm ci --legacy-peer-deps
 npm start
 ```
 
-On a phone, use the same network as the server. Expo normally detects the development host. To override it, copy mobile/.env.example to mobile/.env, replace YOUR_LOCAL_IP with the computer’s LAN address and restart Expo. The URL ends in /api/auth. Register a fresh account. Registration and password reset codes use Gmail SMTP with mimical.studio.team@gmail.com as the default sender. Set EMAIL_HOST_PASSWORD to a valid app password for the sending account in server/api/.env. For terminal-only development, explicitly set EMAIL_BACKEND=django.core.mail.backends.console.EmailBackend.
+Open the app in Expo Go with your phone and computer on the same network. Expo usually detects the host automatically. If the phone cannot reach Django, copy [`mobile/.env.example`](mobile/.env.example) to `mobile/.env`, set the value below using your computer's LAN IP, and restart Expo.
 
-## Run the backend in Docker
-
-Docker Compose can run the Django development server while Expo stays on the host
-machine. This keeps camera access working in Expo Go and lets the phone reach
-the backend over your LAN.
-
-```sh
-docker compose up --build
+```dotenv
+EXPO_PUBLIC_API_BASE_URL=http://<COMPUTER_LAN_IP>:8000/api/auth
 ```
 
-In another terminal, seed the initial lessons and exercises once:
+The API base URL on the computer is `http://localhost:8000/api/auth`.
 
-```sh
-docker compose exec backend python manage.py seed
+### 3. Read your verification code
+
+For local testing, add this line to `server/api/.env` and restart the backend before registering. Registration and password reset codes will appear in the Django terminal or, with Docker, in `docker compose logs backend`.
+
+```dotenv
+EMAIL_BACKEND=django.core.mail.backends.console.EmailBackend
 ```
 
-The API is available at `http://localhost:8000/api/auth` on the computer. For a
-physical phone, copy `mobile/.env.example` to `mobile/.env`, set
-`EXPO_PUBLIC_API_BASE_URL` to `http://<COMPUTER_LAN_IP>:8000/api/auth`, then
-start Expo from `mobile` with `npm start`. Keep the phone and computer on the
-same trusted network. The backend source and SQLite database are mounted from
-`server/api`, so code changes reload and local data remains after stopping the
-containers. Stop the service with `docker compose down`.
+To deliver codes by email, use the default Gmail SMTP backend and set `EMAIL_HOST_PASSWORD` to an app password for the sending account. The default account is `mimical.studio.team@gmail.com`. Set `EMAIL_HOST_USER` if you use a different account.
 
-The image includes the recognition model assets under `server/data` and
-`server/model_cache` (about 550 MB before dependencies). This Compose setup is
-for local development only; the Django settings are not hardened for production.
+## Practice feedback
 
-Lesson cards follow a fixed curriculum order. Practice and quiz exercises are shuffled together when a lesson loads, and the session follows that order. Practice results show
-whether the target sign was recognized rather than numeric scores or confidence
-percentages.
+| What you practice | How Mimical checks it |
+| --- | --- |
+| **24 static letters** | A photo captures 21 hand landmarks. The recognizer compares them with labeled handshapes and uses the configured image classifier for ambiguous matches. It predicts the letter before scoring it against the exercise target. |
+| **J and Z** | A short video captures the fingertip's path across several tracked frames. |
+| **Words and numbers** | The recognizer ranks the recording against local sign templates before checking the exercise target. It can offer up to two tips about handshape, position, and motion. Low tracking coverage prompts a framing tip. |
 
-## How practice feedback works
+The practice screen shows whether the sign was recognized and can suggest a retake. A recognized target earns full exercise credit even when the app offers a tip. A different sign earns zero accuracy credit. The cached [WLASL classifier](https://huggingface.co/sharonn18/tgcn-wlasl) can handle signs outside the reference vocabulary.
 
-**Alphabet practice.** All 26 letters have a camera exercise. The app sends the
-24 static letters to the photo endpoint and records video for J and Z. The
-photo recognizer compares 21 hand landmarks against labeled handshapes, then
-uses the configured image classifier for ambiguous matches. Its reference
-examples come from the bundled demos, ASL Signbank letter recordings on
-[SignASL](https://www.signasl.org/sign/j), and [ASL University's alphabet photos](https://www.lifeprint.com/asl101/fingerspelling/abc.htm).
-The expected letter enters only when scoring the prediction. J and Z use
-the shape of the moving fingertip's path and require several tracked frames.
+Alphabet reference examples come from bundled demos, [ASL Signbank recordings on SignASL](https://www.signasl.org/sign/j), and [ASL University's alphabet photos](https://www.lifeprint.com/asl101/fingerspelling/abc.htm).
 
-**Video practice.** The recognizer ranks the recording against the local
-vocabulary before checking the exercise target. Handshape, position and
-motion measurements support up to two practice tips. MOTHER and FATHER
-also use open-hand and thumb placement evidence across multiple frames
-when the video model is uncertain or predicts one of those two signs. A recognized target earns
-full exercise credit even when a tip is shown. Low tracking coverage produces
-a camera-framing tip. A different
-detected sign earns zero accuracy credit. Signs outside the reference
-vocabulary can use the cached [WLASL classifier](https://huggingface.co/sharonn18/tgcn-wlasl).
-Run `python manage.py seed` after migrating an existing local setup to add
-the remaining alphabet exercises in new positions.
+### Recognition checks
 
-## Publish the web app
+| Development check | Result |
+| --- | --- |
+| Bundled references replayed against themselves | All 24 static letter references, all 53 original clips, and both motion letters matched. |
+| Separate ASL Search examples | 17 of 22 static photos matched. A, N, and P were misidentified. K and T needed a retake. Both motion-letter examples matched. |
+| 44 WLASL validation clips and 32 development clips | Correct identifications rose from 50 to 53 after the family-sign and face-landmark updates. Wrong predictions stayed at 12 and retakes fell from 14 to 11. |
 
-See the [HTTPS deployment guide](deploy/README.md) to serve the Expo web app and Django API together on a single Docker host.
+The clip sets use dictionary videos and include examples visually similar to training or reference material. Accuracy on learner phone recordings still needs evaluation.
 
-## Checking a change
+## Project map
 
-Run `python manage.py test` in server/api and `npx tsc --noEmit` in mobile. The project skill is available as `$mimical-app` when this folder is open in Codex.
+| Path | What you'll find |
+| --- | --- |
+| [`mobile/app`](mobile/app) | Expo Router screens for accounts, lessons, and the alphabet |
+| [`mobile/features/exercise`](mobile/features/exercise) and [`mobile/lib`](mobile/lib) | Camera practice, result cards, the API client, and demo video mapping |
+| [`server/api/users`](server/api/users) and [`server/api/lessons`](server/api/lessons) | Authentication, curriculum, attempts, and progress |
+| [`server/api/recognition`](server/api/recognition) | Hand tracking, alphabet prediction, video comparison, and coaching |
+| [`server/data`](server/data) and [`server/model_cache`](server/model_cache) | Model checkpoints, reference clips, and cached MediaPipe and Hugging Face assets |
+| [`server/training`](server/training) | Alphabet training script and the video example manifest. The training script accepts `--help`. |
 
-The MIT license is in LICENSE. Track the source and usage terms of demo videos, training data and model weights separately when preparing a commercial release.
+### Test and deploy
 
-### Additional local recognition models
+- **Backend** — Run `python manage.py test` from `server/api` with the backend environment active.
+- **Frontend** — Run `npx tsc --noEmit` from `mobile`.
+- **Web deployment** — The production setup serves Expo web and Django together over HTTPS. [Deployment guide](deploy/README.md)
 
-**Alphabet CLIP.** From `server/api` with the backend environment active, run
-`python manage.py install_alphabet_clip` to fetch the pinned
-[alphabet checkpoint](https://huggingface.co/aalof/clipvision-asl-fingerspelling).
-Select it with `ASL_ALPHABET_CLASSIFIER=clip` in `server/api/.env` and restart
-Django. Automatic selection also uses CLIP after landmark reference matching.
-Older `cnn` settings use this same path unless `ASL_ALPHABET_CNN_MODEL_DIR`
-specifies a custom checkpoint. Use `rules` for limited landmark-only inference. CLIP runs on the detected hand crop, ranks all 26 labels, and asks
-for another capture if J or Z wins or the best confidence falls below
-`ASL_ALPHABET_CLIP_MIN_CONFIDENCE` (default 0.60). This threshold is provisional.
+## Recognition models
 
-**ASL Citizen I3D.** For research comparisons, install the official
-[I3D weights ZIP](https://github.com/microsoft/ASL-citizen-code/releases/tag/checkpoints_v1)
-and use the training CSV from the [ASL Citizen dataset](https://www.microsoft.com/en-us/research/project/asl-citizen/).
-Run `python manage.py install_asl_citizen /path/to/ASL_citizen_I3D_weights.zip /path/to/splits/train.csv`
-from `server/api`. Set `ASL_CITIZEN_SECOND_OPINION=1` in `server/api/.env` and restart Django.
-Video verification then returns the top three unrestricted dataset labels and their
-confidence percentages in `asl_citizen_candidates`. Existing templates provide
-the exercise grade and coaching. An unavailable second opinion returns an empty
-list and logs the cause. The API retains the dataset's exact labels, including
-numbered variants. Inference uses only local assets. The backbone comes from
-[Microsoft's implementation](https://github.com/microsoft/ASL-citizen-code/blob/17f0148b00ef87a5957ec103da8d10bd8eb1fa23/I3D/pytorch_i3d.py)
-with its license in `server/api/recognition/asl_citizen/LICENSE`. Review the
-[dataset terms](https://www.microsoft.com/en-us/research/project/asl-citizen/dataset-license/)
-before deployment. Checkpoint files are installed separately from Git.
+Run the commands below from `server/api` with the backend environment active. Add the environment settings to `server/api/.env` and restart Django after changing them.
 
+<details>
+<summary>Alphabet CLIP and handshape classifier</summary>
 
-**Additional local examples.** The configured backend combines the alphabet
-CLIP model with a handshape classifier trained on 21 hand landmarks. To
-rebuild the handshape classifier, run `python manage.py train_handshape /path/to/landmarks.csv`
-from `server/api` using the [training data format](https://github.com/harshittt15/sign-language-translator/tree/2dbc644694b0283af1f5938a84596b8797af2d6a/data/processed).
+Install the pinned CLIP checkpoint so the photo endpoint can classify letters when landmark matching is inconclusive.
 
-The local video recognizer combines ASL Citizen I3D appearance features with
-a classifier trained on handshape, hand movement relative to the face and
-shoulders, and separation between hands. Its local bank contains 326 examples
-across 48 words and numbers, including 278 training clips from
-[WLASL](https://github.com/dxli94/WLASL). Hand tracking succeeded on 275 of
-those training clips. For video frames where Holistic tracks a hand but misses the face, the backend
-can recover face landmarks with Google's standalone MediaPipe Face Landmarker.
-Install the [version 1 model](https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task)
-as `face_landmarker.task` alongside `holistic_landmarker.task` in
-`server/model_cache/mediapipe`. Install the [Hand Landmarker version 1 model](https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task)
-as `hand_landmarker.task` in the same folder. The local word
-classifier also learns fingertip trajectories relative to the face from tracked
-examples. It uses that evidence to confirm an otherwise ambiguous prediction.
+```sh
+python manage.py install_alphabet_clip
+```
 
-A second classifier trained on finger bends, fingertip distances and wrist travel
-can confirm an ambiguous first choice. A weak gallery guess is discarded when the combined
-model cannot distinguish the leading signs. To rebuild the
-bank, install I3D as described above, then run
-`python manage.py build_word_examples ../../training/word_examples.csv`
-from `server/api`. The checked-in manifest records the 326 example sources
-and downloads the pinned WLASL clips during the build. A custom manifest
-can use the columns `sign,video` with local paths relative to the manifest
-or HTTPS URLs. Set
-`ASL_USE_WORD_EXAMPLES=1` in `server/api/.env` and restart Django. These
-trained files are local to this checkout. Review the source datasets’ usage
-terms before distributing models or deploying the feature.
+With Docker, run `docker compose exec backend python manage.py install_alphabet_clip` after the service starts. This installs the checkpoint in the current container. To include it in the image, install it on the host before building.
 
-**Checks on recognition.** The 24 static reference letters matched. The app
-identified all 53 original clips and both motion letters when replayed against
-their own references. On 22 separate ASL Search photos used during development,
-17 letters matched, A, N and P were misidentified, and K and T needed a retake.
-Both ASL Search motion-letter examples matched.
+Set `ASL_ALPHABET_CLASSIFIER=clip` to select CLIP explicitly. The default `auto` mode also uses CLIP after landmark matching. The legacy `cnn` setting uses the same path unless `ASL_ALPHABET_CNN_MODEL_DIR` points to a custom checkpoint. Use `rules` for landmark-only inference.
 
-Across 44 WLASL validation clips and 32 development clips, the previous
-version made 50 correct identifications, 12 wrong predictions, and 14 retakes.
-The updated family-sign and face-landmark checks made 53 correct
-identifications, 12 wrong predictions, and 11 retakes. The two sets
-include clips visually similar to training or reference examples. These checks
-use dictionary videos.
-Accuracy on learner phone recordings still needs evaluation.
+CLIP ranks all 26 labels using the detected hand crop. The photo endpoint asks for a retake if J or Z ranks first or confidence falls below `ASL_ALPHABET_CLIP_MIN_CONFIDENCE`, which defaults to a provisional 0.60. [Alphabet checkpoint](https://huggingface.co/aalof/clipvision-asl-fingerspelling)
+
+When available, a trained handshape classifier adds evidence from 21 landmarks. Rebuild it with the command below. [Training data format](https://github.com/harshittt15/sign-language-translator/tree/2dbc644694b0283af1f5938a84596b8797af2d6a/data/processed)
+
+```sh
+python manage.py train_handshape /path/to/landmarks.csv
+```
+
+</details>
+
+<details>
+<summary>ASL Citizen I3D second opinion</summary>
+
+Install the official I3D weights ZIP and use the original ASL Citizen training split CSV. [I3D weights](https://github.com/microsoft/ASL-citizen-code/releases/tag/checkpoints_v1) · [ASL Citizen dataset](https://www.microsoft.com/en-us/research/project/asl-citizen/)
+
+```sh
+python manage.py install_asl_citizen /path/to/ASL_citizen_I3D_weights.zip /path/to/splits/train.csv
+```
+
+Set `ASL_CITIZEN_SECOND_OPINION=1` to return the top three dataset labels and confidence percentages in `asl_citizen_candidates`. The API preserves exact labels, including numbered variants. The exercise grade and coaching still come from the regular recognition pipeline. If the model is unavailable, the API returns an empty list and logs the cause.
+
+Inference uses local assets, and the checkpoint is installed separately from Git. [Microsoft's implementation](https://github.com/microsoft/ASL-citizen-code/blob/17f0148b00ef87a5957ec103da8d10bd8eb1fa23/I3D/pytorch_i3d.py) · [Backbone license](server/api/recognition/asl_citizen/LICENSE) · [Dataset terms](https://www.microsoft.com/en-us/research/project/asl-citizen/dataset-license/)
+
+</details>
+
+<details>
+<summary>Local video examples and MediaPipe models</summary>
+
+The optional word recognizer combines I3D appearance features with handshape and motion measurements, including fingertip paths relative to the face and the distance between hands. A second classifier uses finger bends, fingertip distances, and wrist travel to confirm ambiguous matches. When the video model is uncertain about MOTHER and FATHER, open handshape and thumb placement across frames can help distinguish them.
+
+The [checked-in manifest](server/training/word_examples.csv) lists 326 examples across 48 words and numbers, including 278 WLASL training clips. Hand tracking succeeded on 275 of those clips. Build the bank after installing I3D, then set `ASL_USE_WORD_EXAMPLES=1`. The command downloads the pinned clips and stores the trained bank locally. A custom manifest can use `sign,video` columns with paths relative to the manifest or HTTPS URLs. [WLASL](https://github.com/dxli94/WLASL)
+
+```sh
+python manage.py build_word_examples ../training/word_examples.csv
+```
+
+If Holistic tracks a hand but misses the face, the standalone Face Landmarker can recover face landmarks. Save the version 1 downloads as `face_landmarker.task` and `hand_landmarker.task` alongside `holistic_landmarker.task` in `server/model_cache/mediapipe`. [Face Landmarker](https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task) · [Hand Landmarker](https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task)
+
+</details>
+
+## License and credits
+
+The project uses the MIT License. Check the source terms for demo videos, datasets, and model weights before redistributing assets or deploying the recognition models. [MIT License](LICENSE) · [Reference video notes](server/data/reference_videos/README.md)
